@@ -2,7 +2,7 @@
 
 **Sound and MIDI are built in** ([guide](../contract-for-agents.md#sound-midi-and-media),
 `apps/metronome`): write no module. Another platform API with no view (a hook) is the module `app.ts` asks: `modules/apple/*.swift`, one `ExactModule` subclass that `let exactModule` names.
-app.json needs nothing for it ([app-json](app-json.md)).
+app.json needs nothing for it ([app.json](app-json.md)).
 
 ```swift
 import Foundation
@@ -60,7 +60,7 @@ export const answer: Answer = (source, args, store, storage, native) =>
   `later` only from `modules/web/index.js`.
 - **`context`:** `changed("flags")` asks again every answer that called `native.watch("flags")`;
   `now()` and `after(ms)` are the session's clock; `agent` is true under the agent. Files,
-  secrets: [files-and-grants](files-and-grants.md).
+  secrets: [files, SQLite and grants](files-and-grants.md).
 - **Launch arguments:** Exact passes none. `xcrun simctl launch <udid> <bundle id> -AutoPlay
   1` puts each `-Name value` in `UserDefaults`.
 - **Printing:** `print` shows in `agent ios logs`, `agent macos logs` and
@@ -70,4 +70,4 @@ export const answer: Answer = (source, args, store, storage, native) =>
 - **Exiting:** iOS has no quit. `exit(0)` skips pending writes: keep it to a measurement
   hook, after `fflush(stdout)`.
 - **A Swift edit rebuilds** (`bun exact.mjs ios`, Swift 5 mode); views from the same module are
-  [native-views](native-views.md).
+  [native views](native-views.md).
