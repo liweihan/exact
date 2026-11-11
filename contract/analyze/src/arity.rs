@@ -113,9 +113,13 @@ pub(super) fn check(file: &File, types: &Types, expanded: &Component) -> Result<
         concrete: Vec::new(),
         queue: VecDeque::new(),
     };
+    let carried = carried(file, types, &graph.component_ids);
     for (ci, c) in file.components.iter().enumerate() {
         let mut contexts = BTreeMap::new();
-        for name in &context_names {
+        for name in context_names
+            .iter()
+            .filter(|name| carried[ci].contains(*name))
+        {
             let declared = c.injects.iter().find(|p| &p.name == name);
             let id = graph.interface(format!("{}.{}", c.name, name), declared.map(|p| p.span));
             contexts.insert(name.clone(), id);
@@ -206,6 +210,85 @@ pub(super) fn check(file: &File, types: &Types, expanded: &Component) -> Result<
         return Err(error);
     }
     Ok(())
+}
+
+/// The action injects whose channel each component carries: those it injects,
+/// and those a component it uses reaches through it with no provider of the
+/// name here (`Graph::nodes` edges such a child's channel to this one's). A
+/// channel no inject reaches is never required, so it is not made: one for
+/// every inject name in every component made a program components × names of
+/// them, and each use of a child walked all of the child's.
+fn carried(
+    file: &File,
+    types: &Types,
+    component_ids: &BTreeMap<&str, usize>,
+) -> Vec<BTreeSet<String>> {
+    fn used(nodes: &[Node], component_ids: &BTreeMap<&str, usize>, out: &mut BTreeSet<usize>) {
+        for node in nodes {
+            match node {
+                Node::Element { children, .. } => used(children, component_ids, out),
+                Node::Use { name, children, .. } => {
+                    used(children, component_ids, out);
+                    if let Some(&target) = component_ids.get(name.as_str()) {
+                        out.insert(target);
+                    }
+                }
+                Node::Children { .. } => {}
+                Node::When {
+                    then, otherwise, ..
+                } => {
+                    used(then, component_ids, out);
+                    used(otherwise, component_ids, out);
+                }
+                Node::Each { body, .. } => used(body, component_ids, out),
+                Node::Match { some, none, .. } => {
+                    used(&some.1, component_ids, out);
+                    used(none, component_ids, out);
+                }
+            }
+        }
+    }
+    let uses: Vec<BTreeSet<usize>> = (file.components.iter())
+        .map(|c| {
+            let mut out = BTreeSet::new();
+            used(&c.view, component_ids, &mut out);
+            out
+        })
+        .collect();
+    let provided: Vec<BTreeSet<&str>> = (file.components.iter())
+        .map(|c| c.provides.iter().map(|b| b.name.as_str()).collect())
+        .collect();
+    let mut carried: Vec<BTreeSet<String>> = (file.components.iter().enumerate())
+        .map(|(ci, c)| {
+            (c.injects.iter().enumerate())
+                .filter(|(i, _)| {
+                    matches!(types.components[ci].props[c.props.len() + i], Ty::Action(_))
+                })
+                .map(|(_, p)| p.name.clone())
+                .collect()
+        })
+        .collect();
+    // Until no component takes a name from the components it uses (a cycle of
+    // uses included).
+    loop {
+        let mut changed = false;
+        for ci in 0..carried.len() {
+            let reached: Vec<String> = (uses[ci].iter())
+                .flat_map(|&child| carried[child].iter())
+                .filter(|name| {
+                    !provided[ci].contains(name.as_str()) && !carried[ci].contains(*name)
+                })
+                .cloned()
+                .collect();
+            if !reached.is_empty() {
+                changed = true;
+                carried[ci].extend(reached);
+            }
+        }
+        if !changed {
+            return carried;
+        }
+    }
 }
 
 fn refusal(
