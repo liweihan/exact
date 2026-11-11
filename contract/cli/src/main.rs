@@ -295,10 +295,11 @@ fn types(
     // Shapes are all a declaration file needs: a game's surface arguments
     // never stop it, and are named as warnings.
     let path = std::path::Path::new(&args[0]);
-    if let Ok(surfaces) = contract::surface_findings(path) {
+    let (surfaces, clocks) = contract::advice(path);
+    if let Ok(surfaces) = surfaces {
         surface_warnings(&surfaces);
     }
-    if let Ok(warnings) = contract::resource_clock_warnings(path) {
+    if let Ok(warnings) = clocks {
         for finding in warnings {
             eprintln!("warning: {finding}");
         }

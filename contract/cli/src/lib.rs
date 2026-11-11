@@ -602,34 +602,45 @@ pub struct SurfaceFindings {
 /// [`SurfaceFindings`] for the file at `path`; Err when its sources or the
 /// declaration cannot be read.
 pub fn surface_findings(path: &Path) -> Result<SurfaceFindings, Vec<CompileError>> {
-    let src = read_source(path).map_err(|e| vec![e])?;
-    let app_root = app_root(path)?;
-    let (file, sources) = sources::load(path, &src, &app_root)?;
-    let findings = match surface::arguments(&app_root).map_err(|e| vec![e])? {
-        Some(declared) => contract_analyze::check_surface_arguments(&file, &declared)
+    advice(path).0
+}
+
+/// What [`advice`] finds: the warnings, or why the program cannot be read.
+type Found<T> = Result<T, Vec<CompileError>>;
+
+/// [`surface_findings`] and [`resource_clock_warnings`] from one load, which
+/// `build` and `types` both say: each alone loaded every file again.
+pub fn advice(path: &Path) -> (Found<SurfaceFindings>, Found<Vec<CompileError>>) {
+    let loaded = read_source(path).map_err(|e| vec![e]).and_then(|src| {
+        let app_root = app_root(path)?;
+        Ok((sources::load(path, &src, &app_root)?, app_root))
+    });
+    let ((file, sources), app_root) = match loaded {
+        Ok(loaded) => loaded,
+        Err(all) => return (Err(all.clone()), Err(all)),
+    };
+    let clocks = contract_analyze::resource_clock_warnings(&file)
+        .into_iter()
+        .map(|e| sources.resolve(e.into()))
+        .collect();
+    let findings = match surface::arguments(&app_root).map_err(|e| vec![e]) {
+        Ok(Some(declared)) => contract_analyze::check_surface_arguments(&file, &declared)
             .err()
             .unwrap_or_default()
             .into_iter()
             .map(|e| sources.resolve(e.into()))
             .collect(),
-        None => Vec::new(),
+        Ok(None) => Vec::new(),
+        Err(all) => return (Err(all), Ok(clocks)),
     };
-    Ok(SurfaceFindings {
-        findings,
-        newer: surface::newer_rust(&app_root),
-    })
+    let newer = surface::newer_rust(&app_root);
+    (Ok(SurfaceFindings { findings, newer }), Ok(clocks))
 }
 
 /// Non-blocking advice for resource arguments fed by a live frame clock.
 /// Includes imported derives and functions, with the authored resource location.
 pub fn resource_clock_warnings(path: &Path) -> Result<Vec<CompileError>, Vec<CompileError>> {
-    let src = read_source(path).map_err(|e| vec![e])?;
-    let app_root = app_root(path)?;
-    let (file, sources) = sources::load(path, &src, &app_root)?;
-    Ok(contract_analyze::resource_clock_warnings(&file)
-        .into_iter()
-        .map(|e| sources.resolve(e.into()))
-        .collect())
+    advice(path).1
 }
 
 /// Compile a terminal entry: the terminal profile's refusals,

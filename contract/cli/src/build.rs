@@ -176,7 +176,8 @@ pub(super) fn run(args: &[String]) -> ExitCode {
     // A game's surface arguments are checked apart: against a declaration
     // older than the game's Rust they are warnings, never hiding the
     // compile's own refusals.
-    let surfaces = contract::surface_findings(Path::new(input));
+    // Read from one load of the program, with the clock advice below.
+    let (surfaces, clocks) = contract::advice(Path::new(input));
     let mut refused = match &surfaces {
         Ok(s) if s.newer.is_none() => s.findings.clone(),
         Ok(_) => Vec::new(),
@@ -188,7 +189,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
             .collect(),
     };
     refused.extend(crate::ambient::check(Path::new(input)));
-    let clocks = contract::resource_clock_warnings(Path::new(input)).unwrap_or_default();
+    let clocks = clocks.unwrap_or_default();
     if !json && !errors_only {
         for finding in &clocks {
             eprintln!("warning: {finding}");
