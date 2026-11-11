@@ -1,0 +1,26 @@
+// The Exact docs: a website built with Exact. This is its frame: the page every route draws in,
+// with the docs' typeface and design tokens (tokens.css, read into app.tamber).
+font "Inter"
+  400 = "assets/fonts/Inter-Regular.ttf"
+  400 italic = "assets/fonts/Inter-Italic.ttf"
+  500 = "assets/fonts/Inter-Medium.ttf"
+  600 = "assets/fonts/Inter-SemiBold.ttf"
+  700 = "assets/fonts/Inter-Bold.ttf"
+
+routes nav
+  home "/" render=build activate=idle
+
+component App
+  view
+    view navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" background-color="var(--color-background-screen)" font-family="var(--font-sans)" color="var(--color-text-default)"
+      for e in stack(nav).slice(-1) key=e.id
+        column navigationKey=`${e.id}` navigationScroll=`page-${e.id}` navigationBar="none" position="absolute" inset=0
+          head title="Exact Documentation" description="Write an app once. It runs natively on the web, macOS, iOS, and Linux."
+          scroll id=`page-${e.id}` flex=1 min-width=0 background-color="var(--color-background-default)"
+            margin=8 border="1px solid var(--color-border-secondary)" border-radius="var(--radius-xl)"
+            row justify-content="center" padding="clamp(24px, 5vw, 64px) clamp(20px, 3vw, 32px) 48px"
+              main flex=1 min-width=0 max-width="48rem" testId="page"
+                column align-items="center" text-align="center" padding="clamp(16px, 6vw, 56px) 0 8px"
+                  h1 font-size="var(--text-4xl)" font-weight=600 letter-spacing="-2px" line-height=1.2 color="var(--color-text-default)" testId="title"
+                    text "Exact Documentation"
+                  text "Write an app once. It runs natively on the web, macOS, iOS, and Linux." margin-top=12 font-size="var(--text-base)" color="var(--color-text-secondary)" testId="description"

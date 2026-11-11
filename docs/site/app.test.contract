@@ -1,0 +1,4 @@
+test "the page shows the docs' title and description"
+  expect tree has "page"
+  expect text "title" == "Exact Documentation"
+  expect text "description" == "Write an app once. It runs natively on the web, macOS, iOS, and Linux."
