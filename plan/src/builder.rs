@@ -40,6 +40,26 @@ pub struct PlanBuilder {
     /// then moves no other string's id, so the plan's structure
     /// ([`Plan::structure`]) stays.
     values: Vec<(ValueAt, String)>,
+    /// Each `types` row's structure, to the rows of it in order, so an equal
+    /// type is found by its structure rather than by reading every row (a
+    /// plan of T types read T² of them). The rows from `types_indexed` on are
+    /// not in it yet: [`push_type`](Self::push_type) adds them first, however
+    /// they were pushed.
+    types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
+    types_indexed: usize,
+}
+
+/// A `types` row's structure: what makes two rows equal.
+type TypeKey = (TypeKind, Option<TypesId>, u32, u32, StrId);
+
+fn type_key(row: &TypesRow) -> TypeKey {
+    (
+        row.kind,
+        row.elem,
+        row.fields.start,
+        row.fields.len,
+        row.name,
+    )
 }
 
 /// Where a design value interned at finish goes.
@@ -89,6 +109,8 @@ impl PlanBuilder {
             interned: HashMap::default(),
             bodies: HashMap::with_capacity_and_hasher(256, Default::default()),
             values: Vec::new(),
+            types_by: HashMap::default(),
+            types_indexed: 0,
         };
         // These eight distinct stack ids are part of the plan vocabulary.
         // A host may resolve several of them to one installed face; their
@@ -121,6 +143,8 @@ impl PlanBuilder {
             interned,
             bodies: HashMap::default(),
             values: Vec::new(),
+            types_by: HashMap::default(),
+            types_indexed: 0,
         }
     }
 
@@ -230,7 +254,9 @@ impl PlanBuilder {
         let string = self.primitive(TypeKind::String);
         let fields: Vec<_> = values.iter().map(|v| (v.as_str(), string)).collect();
         let id = self.record("enum", &fields);
+        let before = type_key(&self.plan.types[id.0 as usize]);
         self.plan.types[id.0 as usize].kind = TypeKind::String;
+        self.retyped(id, before);
         id
     }
 
@@ -278,11 +304,41 @@ impl PlanBuilder {
     fn push_type(&mut self, row: TypesRow) -> TypesId {
         // Structural interning keeps equal types equal by id, which is what
         // `Record` opcodes and `conforms` compare against.
-        if let Some(i) = self.plan.types.iter().position(|t| *t == row) {
-            return TypesId(i as u32);
+        self.index_types();
+        if let Some(rows) = self.types_by.get(&type_key(&row)) {
+            return rows[0];
         }
         self.plan.types.push(row);
+        self.index_types();
         TypesId(self.plan.types.len() as u32 - 1)
+    }
+
+    /// Index the `types` rows not indexed yet, each under its structure.
+    fn index_types(&mut self) {
+        for i in self.types_indexed..self.plan.types.len() {
+            let key = type_key(&self.plan.types[i]);
+            self.types_by
+                .entry(key)
+                .or_default()
+                .push(TypesId(i as u32));
+        }
+        self.types_indexed = self.plan.types.len();
+    }
+
+    /// Row `id`'s structure changed from `before`: it moves to its new
+    /// structure's rows, in order, so the first of each is the row the search
+    /// the index replaces found.
+    fn retyped(&mut self, id: TypesId, before: TypeKey) {
+        if let Some(rows) = self.types_by.get_mut(&before) {
+            rows.retain(|row| *row != id);
+            if rows.is_empty() {
+                self.types_by.remove(&before);
+            }
+        }
+        let after = type_key(&self.plan.types[id.0 as usize]);
+        let rows = self.types_by.entry(after).or_default();
+        let at = rows.partition_point(|row| row.0 < id.0);
+        rows.insert(at, id);
     }
 
     /// A declared font family and its faces.
