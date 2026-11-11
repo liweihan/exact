@@ -4,7 +4,14 @@
 use super::{handler_arity, AnalyzeError, Related, HANDLERS};
 use contract_syntax::{Component, Expr, File, Node, Span};
 use contract_types::{Ref, Scope, Ty, Types};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+
+/// What a component's `provide` section gives its view, by name, each name's
+/// last binding the one a child's inject reaches (a non-action provider still
+/// shadows an outer one): looked up by name, where a scan of every provided
+/// value at each inject of each child made a root with many children
+/// children × injects × provides.
+type Providers = HashMap<String, Option<Binding>>;
 
 #[derive(Clone)]
 struct Origin {
@@ -137,12 +144,12 @@ pub(super) fn check(file: &File, types: &Types, expanded: &Component) -> Result<
         let mut scope = types.component_scope(scoped, &types.components[ci]);
         // The component's `provide` section covers its whole view;
         // a slot fill is walked in its caller's view.
-        let mut providers: Vec<_> = c
-            .provides
-            .iter()
-            .map(|b| (b.name.clone(), graph.binding(ci, &b.expr, &scope, b.span)))
-            .collect();
-        graph.nodes(ci, &c.view, &mut scope, &mut providers)?;
+        let mut providers = Providers::new();
+        for b in &c.provides {
+            let binding = graph.binding(ci, &b.expr, &scope, b.span);
+            providers.insert(b.name.clone(), binding);
+        }
+        graph.nodes(ci, &c.view, &mut scope, &providers)?;
     }
     while let Some(id) = graph.queue.pop_front() {
         let need = graph.interfaces[id]
@@ -346,7 +353,7 @@ impl Graph<'_> {
         ci: usize,
         nodes: &[Node],
         scope: &mut Scope,
-        providers: &mut Vec<(String, Option<Binding>)>,
+        providers: &Providers,
     ) -> Result<(), AnalyzeError> {
         for node in nodes {
             match node {
@@ -427,13 +434,9 @@ impl Graph<'_> {
                         }
                     }
                     for (name, id) in self.contexts[target].clone() {
-                        match providers
-                            .iter()
-                            .rev()
-                            .find(|(provided, _)| provided == &name)
-                        {
-                            Some((_, Some(binding))) => self.connect(id, binding.clone()),
-                            Some((_, None)) => {} // A non-action provider still shadows an outer one.
+                        match providers.get(&name) {
+                            Some(Some(binding)) => self.connect(id, binding.clone()),
+                            Some(None) => {} // A non-action provider still shadows an outer one.
                             None => self.edges[id].push(Edge {
                                 to: self.contexts[ci][&name],
                                 bound: 0,
