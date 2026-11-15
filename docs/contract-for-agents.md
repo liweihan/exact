@@ -3588,6 +3588,12 @@ instead of a generated file. Inside the app, `--out` is `dist` (or a path under 
 `target/`), which no build reads as source; the build it replaces is kept beside it in
 `dist.gen` while a page sent from it may still ask for its files, and `--out` refuses a directory
 beside which something else holds one of those names (`dist.gen`, `dist.previous`, `dist.lock`).
+`--source-maps hidden` adds a source map beside the entry and each chunk (`app-<hash>.js.map`, …), with
+the sources' text inside and each source named by its path in the app (`app.ts`, a mount under
+its name; Exact's runtime under `exact/`), and names it in no file: upload the maps to an error
+service such as Sentry, and host the site without them. `--source-maps linked` also names each
+map in its file's last line (`//# sourceMappingURL`), so a browser's developer tools show the
+sources to whoever loads the site. Without the flag no map is written, and deploy's web root has none.
 `bun exact.mjs serve dist` serves it on 127.0.0.1 (`--lan`: every interface), and any static
 host serves it by the same rule: a file at the path; else, for a browser's navigation to a path
 a route matches, `shell.html` with 200; else `404.html` with 404. A host with a single fallback

@@ -50,7 +50,7 @@ const given = args[0] && /[\\/]|^\.\.?$/.test(args[0]) ? resolve(args[0]) : null
 if (given) process.env.EXACT_APP_DIR = given;
 const app = given ? basename(given) : args[0];
 const opt = (name) => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
-if (!app) { console.error('usage: bun host/web-js/build.mjs <app> [--plan <app.plan> | --contract <file>] [--out <dir>] [--inline] [--render rust|js|none] [--check]'); process.exit(2); }
+if (!app) { console.error('usage: bun host/web-js/build.mjs <app> [--plan <app.plan> | --contract <file>] [--out <dir>] [--inline] [--render rust|js|none] [--source-maps hidden|linked] [--check]'); process.exit(2); }
 // An app outside this repo is where `EXACT_APP_DIR` says (scripts/app.mjs).
 const appDir = process.env.EXACT_APP_DIR ? resolve(process.env.EXACT_APP_DIR) : resolve(root, 'apps', app);
 // Before anything reads a package: the dev loop runs this build directly, not through resolveApp (#115).
@@ -88,6 +88,9 @@ if (production) process.env.EXACT_UPDATE_TRUST = 'production';
 const checkOnly = args.includes('--check');
 // The wrapper's --check compiles the plan to select artifacts, without building them or checking TypeScript.
 const prerequisitesOnly = args.includes('--prerequisites');
+// `--source-maps hidden|linked` (web-build's): a source map beside app.js and each of its chunks.
+const sourceMaps = opt('--source-maps');
+if (args.includes('--source-maps') && !['hidden', 'linked'].includes(sourceMaps)) { console.error(`--source-maps is hidden or linked, not ${sourceMaps ?? 'nothing'}`); process.exit(2); }
 // The source revision a development build's install pages name, read while
 // it builds: optional, so no git, no repository, or a git held past 5 s (a
 // held index lock) leaves it unknown rather than failing or hanging the build.
@@ -906,10 +909,20 @@ const inside = (path, root) => { const child = relative(root, path); return chil
 // (`asyncContext`, LLP 1133.002 D14). Rolldown supplies every helper the lowering emits.
 // A native module's web implementation is the page's, as an app's own page module is.
 const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync(at)));
+const scoped = id => ts && isAbsolute(id) && /\.[cm]?[jt]sx?$/.test(id) && (inside(id, tsStage) || !generatedRoots.some(root => inside(id, root)))
+  && !implementationRoots.some(root => inside(id, root) || inside(realpathSync(id), root));
+// The stage's normalized configuration, never one found beside the file: a
+// mount's own `tsconfig.json` may extend a file outside the mount. This lowering and the scoping after it are two
+// hooks, so that with `--source-maps` each hands Rolldown its own map, which Rolldown chains to the module as written.
+const loweredModule = (code, id) => {
+  if (!scoped(id)) return null;
+  const transformed = transformSync(id, code, { tsconfig: resolve(tsStage, '__exact_tsconfig.json'),
+    ...lowered, helpers: { mode: 'Runtime' }, ...(sourceMaps ? { sourcemap: true } : {}) });
+  if (transformed.errors.length) throw new Error(transformed.errors.map(e => e.message).join('\n'));
+  return transformed.map ? { code: transformed.code, map: transformed.map } : transformed.code;
+};
 const scopedModule = (code, id) => {
-  if (!ts || !isAbsolute(id) || !/\.[cm]?[jt]sx?$/.test(id)) return null;
-  if (!inside(id, tsStage) && generatedRoots.some(root => inside(id, root))) return null;
-  if (implementationRoots.some(root => inside(id, root) || inside(realpathSync(id), root))) return null;
+  if (!scoped(id)) return null;
   // And ts-fetch.js's bindings: the clock and Math.random refused by name
   // (LLP 1027.000 D3), an answer's own timers (D1) with every other timer
   // refused, the scheduler's yield (LLP 1141.001 D10), the browser's own
@@ -921,25 +934,22 @@ const scopedModule = (code, id) => {
   // The DOM and Node's globals are absent, as on Hermes (js/bake/src/typescript.mjs `packageRefusals`).
   const absent = ['window', 'self', 'frames', 'parent', 'top', 'opener', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage',
     'indexedDB', 'HTMLElement', 'Element', 'getComputedStyle', 'customElements', 'alert', 'process', 'Buffer', 'global'];
-  // The stage's normalized configuration, never one found beside the file: a
-  // mount's own `tsconfig.json` may extend a file outside the mount.
-  const transformed = transformSync(id, code, { tsconfig: resolve(tsStage, '__exact_tsconfig.json'),
-    ...lowered, helpers: { mode: 'Runtime' } });
-  if (transformed.errors.length) throw new Error(transformed.errors.map(e => e.message).join('\n'));
-  // Choose the alias after JSX lowering, which turns tags and pragma references into identifiers.
+  // Choose the alias after JSX lowering (`loweredModule`, the hook before), which turns tags and pragma references into
+  // identifiers.
   const names = new Set();
-  new Visitor({ Identifier: node => names.add(node.name) }).visit(parseSync(id, transformed.code).program);
+  new Visitor({ Identifier: node => names.add(node.name) }).visit(parseSync(id, code).program);
   let evalName = '__exact_eval';
   for (let suffix = 1; names.has(evalName); suffix++) evalName = `__exact_eval${suffix}`;
   // `define` makes a free `eval` (`eval(…)`, `(0, eval)(…)`) this fresh name, which inject imports as ts-fetch.js's
   // stand-in: an import, so a parameter or local named `globalThis` cannot stand between. Rolldown's type comment says
   // define runs after inject; in one transform as here (rolldown 1.2.9), inject still imports the name define wrote.
   // Pinned by host/web-js/build.test.mjs "a page rendered at build runs no code from a string…".
-  const result = transformSync(id, transformed.code, { tsconfig: false, define: { eval: evalName }, inject: { ...Object.fromEntries(bound.map(name => [name, [resolve(gen, name === 'fetch' && fetchRefused ? 'ts-fetch-refused.js' : 'ts-fetch.js'), name]])),
+  const result = transformSync(id, code, { tsconfig: false, ...(sourceMaps ? { sourcemap: true } : {}), define: { eval: evalName }, inject: { ...Object.fromEntries(bound.map(name => [name, [resolve(gen, name === 'fetch' && fetchRefused ? 'ts-fetch-refused.js' : 'ts-fetch.js'), name]])),
     ...Object.fromEntries(absent.map(name => [name, [resolve(gen, 'ts-fetch.js'), 'absent']])),
     [evalName]: [resolve(gen, 'ts-fetch.js'), 'eval'], globalThis: [resolve(gen, 'ts-fetch.js'), 'appGlobal'] } });
   if (result.errors.length) throw new Error(result.errors.map(e => e.message).join('\n'));
-  return result.code;
+  // The page's source map reaches through this transform to the module as written.
+  return result.map ? { code: result.code, map: result.map } : result.code;
 };
 // Both bundles take app.ts and its packages from the checked capture alone.
 const replay = ts ? (await import(resolve(root, 'js/bake/src/typescript.mjs'))).replayCaptured(tsStage,
@@ -948,10 +958,11 @@ const replay = ts ? (await import(resolve(root, 'js/bake/src/typescript.mjs'))).
 // but suppress missing-export warnings only at the generated glue's path.
 const optionalHookWarning = (id, message) => generatedRoots.some(root => id === resolve(root, 'ts-data.js'))
   && /Import ["`](?:kept|overlay|tools)["`] will always be undefined because there is no matching export/.test(message);
-const { rolldown } = await import('rolldown');
-const scopedPlugins = () => [...(replay ? [replay.rolldown] : []),
+const { rolldown, RolldownMagicString } = await import('rolldown');
+// `load`: the page's own loader of app.ts, after the capture's (`--source-maps`, below).
+const scopedPlugins = (load = []) => [...(replay ? [replay.rolldown] : []), ...load,
   { name: 'exact-mounts', resolveId: (source, importer) => mounted(source, importer) },
-  { name: 'source-grants', transform: scopedModule }, asyncContext()];
+  { name: 'source-lower', transform: loweredModule }, { name: 'source-grants', transform: scopedModule }, asyncContext()];
 const onLog = (level, log) => {
   if (level === 'warn' && log.code === 'IMPORT_IS_UNDEFINED' && optionalHookWarning(log.id, log.message)) return;
   console.error(log.message);
@@ -1071,8 +1082,20 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   return code.replace('__EXACT_DEFERRED_CHUNKS__', () => JSON.stringify(deferred));
 } };
 {
+  // With `--source-maps`, app.ts is loaded with a map to the file its author wrote: the stage's copy is the bake's
+  // (js/bake `configure`), which writes a declaration's value again, maybe on fewer lines (a release drops a grant's
+  // `development` lines; a setting is inlined), and a map that ended at the copy would put every later line where it is
+  // there. The two have the same statements, so the copy is the authored text with each rewritten one written over.
+  const authored = sourceMaps && ts ? (() => {
+    const text = JSON.parse(readFileSync(resolve(tsStage, '__exact_backend_source.json'), 'utf8')), staged = readFileSync(pageAppTs, 'utf8');
+    if (text === staged) return null;
+    const [was, now] = [text, staged].map((code) => parseSync('app.ts', code).program.body), copy = new RolldownMagicString(text);
+    if (was.length !== now.length) return null;
+    was.forEach((node, i) => { const value = staged.slice(now[i].start, now[i].end); if (text.slice(node.start, node.end) !== value) copy.overwrite(node.start, node.end, value); });
+    return copy.toString() === staged ? { code: staged, map: copy.generateMap({ source: pageAppTs, includeContent: true, hires: 'boundary' }).toString() } : null;
+  })() : null;
   const b = await rolldown({ input: resolve(gen, 'main.js'), ...(ts ? { tsconfig: resolve(tsStage, '__exact_tsconfig.json') } : {}), transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'globalThis.__exactRender': 'false' } },
-    plugins: [...scopedPlugins(), contentNames(contentFiles, exactModule), prepareChunks], logLevel: 'warn', onLog });
+    plugins: [...scopedPlugins(authored ? [{ name: 'authored-app', load: (id) => id === pageAppTs ? authored : null }] : []), contentNames(contentFiles, exactModule), prepareChunks], logLevel: 'warn', onLog });
   // In a development reload build, put the TypeScript data module and every
   // helper it imports in one chunk the page really loads. Its emitted bytes,
   // rather than watcher filenames or source mtimes, are the logic revision.
@@ -1089,10 +1112,29 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   // app's mount calls most of them (the Bluesky
   // clone's release page: runtime up at 1.7–1.9 s, 0.5 s with it; ~23 MB
   // more heap). Other browsers read a comment.
+  // `--source-maps`: each file's map beside it, holding its sources' text, since a site to host keeps no `.gen`;
+  // `hidden` names it in no file (a map for an error service), `linked` in a last `//# sourceMappingURL` line. A
+  // source is named as its reader knows it, never by where this build ran: the app's own (the capture: its files, a
+  // mount under its name, a package under node_modules/.packages) by its path in the app, Exact's runtime and
+  // generated modules under `exact/`, any other by its file name. Where a generated module's text names a place of
+  // this build (ts-data.js's import of app.ts in the stage, a host module's `//#region` from the working directory),
+  // the map's copy of that text names it so too, and the map's bytes do not depend on where the build ran.
+  const places = [[tsStage, ''], ...generatedRoots.map((dir) => [dir, 'exact/']), ...appRoots.map((dir) => [dir, '']), [root, 'exact/']];
+  const placeName = (path) => {
+    const at = places.find(([dir]) => inside(path, dir));
+    return at ? at[1] + relative(at[0], path).split(sep).join('/') : basename(path);
+  };
+  const portable = (text) => text === null ? null : places.reduce((said, [dir, name]) => said.replaceAll(dir + sep, name), text)
+    .replace(/^\/\/#region (.+)$/gm, (_, path) => `//#region ${placeName(resolve(path))}`);
   const built = await b.write({ dir: out, format: 'esm', minify: true, comments: false, entryFileNames: 'app-[hash].js', chunkFileNames: '[name]-[hash].js',
     postBanner: (chunk) => chunk.isEntry ? '//# allFunctionsCalledOnLoad' : undefined,
+    ...(sourceMaps ? { sourcemap: sourceMaps === 'linked' ? true : 'hidden', sourcemapPathTransform: (source, map) => placeName(resolve(dirname(map), source)) } : {}),
     ...(devReload && ts ? { manualChunks: (id, { getModuleInfo }) => fromData(id, getModuleInfo) ? 'dev-data' : undefined } : {}) });
   preloadModules.push(...built.output.filter(file => file.type === 'chunk').map(file => file.fileName));
+  if (sourceMaps) for (const chunk of built.output.filter(file => file.type === 'chunk')) {
+    const file = resolve(out, chunk.sourcemapFileName), map = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...map, sourcesContent: map.sourcesContent.map((text, i) => map.sources[i].startsWith('exact/') ? portable(text) : text) }));
+  }
   if (devReload && ts) for (const chunk of built.output.filter(file => file.type === 'chunk' && Object.keys(file.modules).includes(pageAppTs))) {
     devLogic.push(['typescript', createHash('sha256').update(readFileSync(resolve(out, chunk.fileName))).digest('hex')]);
   }

@@ -214,6 +214,10 @@ process.argv = process.argv.filter((a) => !['--js', '--wasm', '--bake', '--check
 // `--render <rust|js|none>`: the JS target's pages at build (host/web-js/build.mjs).
 const renderFlag = process.argv.indexOf('--render');
 const render = renderFlag < 0 ? [] : process.argv.splice(renderFlag, 2);
+// `--source-maps hidden|linked`: the JS target's source maps beside app.js and its chunks (host/web-js/build.mjs).
+const mapsFlag = process.argv.indexOf('--source-maps');
+const sourceMaps = mapsFlag < 0 ? [] : process.argv.splice(mapsFlag, 2);
+if (mapsFlag >= 0 && !['hidden', 'linked'].includes(sourceMaps[1])) { console.error('web-build: --source-maps is hidden (no file names its map: for an error service) or linked (each names its map)'); process.exit(2); }
 // `--out <dir>`: the JS target's build written there, a site to host (LLP 1153 D3), in place of target/web-dist.
 const outFlag = process.argv.indexOf('--out');
 const outDir = outFlag < 0 ? null : process.argv.splice(outFlag, 2)[1];
@@ -269,6 +273,7 @@ if (checkOnly) {
   return;
 }
 if (outDir && (target === '--wasm' || game || bakeOnly)) { console.error('web-build: --out writes the JS target, an app\'s web build; a game\'s wasm build is target/web-dist'); process.exit(2); }
+if (sourceMaps.length && (target === '--wasm' || game || bakeOnly)) { console.error('web-build: --source-maps maps the JS target\'s app.js and its chunks; a game\'s wasm build has none'); process.exit(2); }
 if (target !== '--wasm' && !game && !bakeOnly) {
   // An app outside apps/ reaches it through EXACT_APP_DIR, as here. It builds in a stage of its own beside the
   // output, which replaces the output only when complete (`replaceBuild`), so builds run at once never mix, and the
@@ -284,7 +289,7 @@ if (target !== '--wasm' && !game && !bakeOnly) {
   // A site to host is a release, as delivery builds one (`--production`): agent mode refused, the app's storage its id
   // alone, its install pages a release's.
   const release = outDir ? { flags: ['--production'], env: { EXACT_UPDATE_TRUST: 'production' } } : { flags: [], env: {} };
-  const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, ...render, ...release.flags], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, EXACT_APP_DIR: app.dir, ...release.env } });
+  const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, ...render, ...sourceMaps, ...release.flags], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: { ...process.env, EXACT_APP_DIR: app.dir, ...release.env } });
   // What it says names the output, not the stage.
   const said = (text) => (text ?? '').replaceAll(stage, dist);
   js.stderr = said(js.stderr);
@@ -304,12 +309,14 @@ if (target !== '--wasm' && !game && !bakeOnly) {
     // bake's grants, which only the wasm build below runs.
     writeAppleAssociation(stage, app);
     // The receipt first, since what it records may come from the build's intermediates. `release`: a site to host
-    // (`--out`), built again (to the same directory, as a release) when what it was built from changes.
+    // (`--out`), built again (to the same directory, as a release) when what it was built from changes; `sourceMaps`:
+    // `--source-maps`'s mode, which that build keeps. The file cards are every file of the tree, its maps among them.
     // `env`: each setting app.ts read, as inlined, and its source (LLP 1153 D4), for the drive's logs and `changedSettings`.
     writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({ exactBuild: 1, target: 'js', app: { id: app.id, name: app.displayName },
       manifestSha256: appManifestDigest(app), files: buildFileCards(stage), ...(inputs ? { inputs, inputsAt, inputRoots } : {}), sources: sourcesBuilt(app, dist, sources),
       ...(inputs ? { reads: { contract: contractReadReceipt(resolve(stage, '.gen')) } } : {}),
-      ...builtSettings(stage), ...(outDir ? { release: true } : {}) }) + '\n');
+      ...builtSettings(stage), ...(outDir ? { release: true } : {}),
+      ...(sourceMaps.length ? { sourceMaps: sourceMaps[1] } : {}) }) + '\n');
     // A site to host holds the site, not the build's intermediates (`.gen`, the app's captured sources among them;
     // the receipt's file cards name no dot path), but for what `serve` renders a `render=request` or `cached` route's
     // page with, when it has such a route: the server bundle (LLP 1153 D3.4) and the analyzed sheet a page selects
@@ -325,6 +332,10 @@ if (target !== '--wasm' && !game && !bakeOnly) {
     replaceBuild(stage, dist);
     stage = null;
     if (outDir) console.log(hostingNotes(dist, existsSync(resolve(app.dir, 'exact.mjs')) ? 'bun exact.mjs serve' : 'bun host/web/serve.mjs').join('\n'));
+    // Whether its maps are public is the site's to decide: a static host serves every file of the directory.
+    if (outDir && sourceMaps.length) console.log(`${relative(process.cwd(), dist) || '.'}: each .js has its source map beside it (<file>.js.map, the sources' text inside), ${sourceMaps[1] === 'linked'
+      ? 'named in its last line, which a browser\'s developer tools read: whoever loads the site can read its sources'
+      : 'which no file names: a host serves them to whoever asks for one, so upload them to an error service (Sentry, for one) and host the site without them'}.`);
     // A release is `--out`'s alone: without it the JS target builds for development, whatever EXACT_UPDATE_TRUST says.
     if (process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: outDir ? 'production' : 'development' });
     process.exit(0);

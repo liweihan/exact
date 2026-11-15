@@ -115,10 +115,11 @@ export const HELP = {
   },
   'web-build': {
     line: 'build the web app once (the page test web and agent web drive)',
-    usage: 'bun exact.mjs web-build [--out <dir>] [--render rust|js|none] [--json]',
+    usage: 'bun exact.mjs web-build [--out <dir>] [--render rust|js|none] [--source-maps hidden|linked] [--json]',
     flags: [
       ['--out <dir>', 'a release build there (inside the app: dist), as deploy publishes, and how a static host serves it'],
       ['--render rust|js|none', 'pre-rendered pages: rust (the app\'s <app>-render entry; the default where it has one), js (Bun; the default otherwise), none'],
+      ['--source-maps hidden|linked', 'a source map beside app.js and each chunk, the sources\' text inside: hidden names it in no file (for an error service such as Sentry), linked in each file\'s last line (for a browser\'s developer tools); default: none'],
       jsonBuilt(),
     ],
     internal: ['--js', '--wasm', '--bake', '--check'],

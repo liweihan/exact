@@ -1483,3 +1483,167 @@ export const answer: TypeScriptAnswer = (source, args, store, storage, native) =
     expect(checked.stdout + checked.stderr).toContain('"data": { "crate": "provider-data", "type": "provider_data::<Type>"');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 300_000);
+// `web-build --source-maps`: an app whose sources throw where their names say, in app.ts, in a module it mounts and
+// after an await (an `async` the page's bundle lowers), each answering the stack of its error as its text. A release
+// drops app.ts's `development` grant line, so the bake's copy of app.ts is two lines shorter than the author's file.
+function mappedApp(dir) {
+  const app = resolve(dir, 'mapped');
+  mkdirSync(app, { recursive: true }); mkdirSync(resolve(dir, 'shared'));
+  writeFileSync(resolve(app, 'app.json'), JSON.stringify({ name: 'Mapped', app: { id: 'test.exact.mapped', name: 'Mapped' }, typescript: { sources: { shared: '../shared' } } }));
+  writeFileSync(resolve(app, 'app.contract'), 'shape Note\n  text: string\n\ncomponent App\n  resource here = here("x") as shape Note\n  resource mount = mount("x") as shape Note\n'
+    + '  resource later = later("x") as shape Note\n  view\n    column\n      text here.text testId="here"\n      text mount.text testId="mount"\n      text later.text testId="later"\n');
+  writeFileSync(resolve(app, 'app.ts'), [
+    "import type { Answer, Sources } from './app.contract.d.ts';",
+    "import { failInMount } from './shared/fail';",
+    'export const grants = `',
+    'development net.fetch https://example.com',
+    '`;',
+    '//#region Failures',
+    'const stack = (error: unknown): { text: string } => ({ text: String((error as Error).stack) });',
+    'function failHere(): never {',
+    "  throw new Error('thrown in app.ts');",
+    '}',
+    'async function failLater(): Promise<never> {',
+    '  await Promise.resolve();',
+    "  throw new Error('thrown after an await');",
+    '}',
+    '//#endregion',
+    'const sources: Sources = {',
+    '  here: () => { try { return failHere(); } catch (error) { return stack(error); } },',
+    '  mount: () => { try { return failInMount(); } catch (error) { return stack(error); } },',
+    '  later: () => failLater().catch(stack),',
+    '};',
+    'export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);',
+    '',
+  ].join('\n'));
+  writeFileSync(resolve(dir, 'shared/fail.ts'), "// A module app.ts mounts.\nexport function failInMount(): never {\n  throw new Error('thrown in the mount');\n}\n");
+  return app;
+}
+const mappedBuild = (root, app, out, ...flags) => {
+  const r = spawnSync(process.execPath, ['host/web/build.mjs', app, '--out', out, ...flags], { cwd: root, env: { ...process.env, EXACT_APP_DIR: app }, encoding: 'utf8' });
+  expect(r.status, r.stdout + r.stderr).toBe(0);
+  return r.stdout;
+};
+/** Where generated `line` (from 0) and `column` came from, through `map` (ECMA-426): its source and line (from 1). */
+function original(map, line, column) {
+  const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', at = [0, 0, 0, 0];
+  let found = null;
+  for (const [index, text] of map.mappings.split(';').slice(0, line + 1).entries()) {
+    at[0] = 0;
+    for (const segment of text.split(',').filter(Boolean)) {
+      let field = 0, value = 0, shift = 0;
+      for (const char of segment) {
+        const digit = digits.indexOf(char);
+        value += (digit & 31) << shift;
+        if (digit & 32) { shift += 5; continue; }
+        at[field++] += value & 1 ? -(value >>> 1) : value >>> 1;
+        value = 0; shift = 0;
+      }
+      if (index === line && field >= 4 && at[0] <= column) found = [map.sources[at[1]], at[2] + 1];
+    }
+  }
+  return found;
+}
+
+test('web-build writes no source map unless asked: hidden writes one beside the entry and each chunk, which no file names, linked names it in each file\'s last line', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..'), dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-maps-'))), app = mappedApp(dir);
+  const off = resolve(app, 'target/off'), linked = resolve(app, 'target/linked'), hidden = resolve(app, 'dist');
+  let serve;
+  try {
+    mappedBuild(root, app, off);
+    mappedBuild(root, app, linked, '--source-maps', 'linked');
+    // What `--out` ends with says whether its maps reach whoever loads the site.
+    expect(mappedBuild(root, app, hidden, '--source-maps', 'hidden')).toContain('/dist: each .js has its source map beside it (<file>.js.map, the sources\' text inside), which no file names');
+    const scripts = (out) => readdirSync(out).filter((name) => name.endsWith('.js')).sort();
+    const maps = (out) => readdirSync(out).filter((name) => name.endsWith('.map')).sort();
+    const marker = (out) => JSON.parse(readFileSync(resolve(out, '.exact-build.json'), 'utf8'));
+    // The entry, named by its content (`app-<hash>.js`, routes.json `files`).
+    const entry = (out) => builtFile(out, 'app.js');
+    expect(maps(off)).toEqual([]);
+    expect(scripts(off).length).toBeGreaterThan(1);
+    // Each mode writes the same scripts: hidden's are the bytes of a build without maps, linked's those and a last line
+    // naming the map; the entry still leads with V8's compile hint.
+    for (const out of [hidden, linked]) {
+      expect(scripts(out)).toEqual(scripts(off));
+      expect(maps(out)).toEqual(scripts(off).map((name) => `${name}.map`));
+    }
+    for (const name of scripts(off)) {
+      const bytes = readFileSync(resolve(off, name), 'utf8');
+      expect(bytes, name).not.toContain('sourceMappingURL');
+      expect(readFileSync(resolve(hidden, name), 'utf8') === bytes, `${name}: hidden's bytes are a build's without maps`).toBe(true);
+      expect(readFileSync(resolve(linked, name), 'utf8') === `${bytes}\n//# sourceMappingURL=${name}.map`, `${name}: linked's name its map last`).toBe(true);
+    }
+    for (const out of [off, hidden, linked]) expect(readFileSync(resolve(out, entry(out)), 'utf8').split('\n')[0]).toBe('//# allFunctionsCalledOnLoad');
+    // A map holds its sources' text, names each source relative to the app (`exact/` for Exact's own), and names no
+    // directory of this build: not the app's, its stage's (inside it) or this checkout's.
+    for (const out of [hidden, linked]) for (const name of maps(out)) {
+      const text = readFileSync(resolve(out, name), 'utf8'), map = JSON.parse(text);
+      expect([map.sources.length > 0, map.sourcesContent.length === map.sources.length, map.sourcesContent.every((s) => typeof s === 'string' && s.length > 0)], name).toEqual([true, true, true]);
+      for (const source of map.sources) expect(source, name).toMatch(/^(?![./\\])(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\\]+$/);
+      for (const place of [dir, root]) expect(text.includes(place), `${name} names ${place}`).toBe(false);
+    }
+    // The app's own sources are the files as their author wrote them.
+    for (const out of [hidden, linked]) {
+      const map = JSON.parse(readFileSync(resolve(out, `${entry(out)}.map`), 'utf8')), text = (source) => map.sourcesContent[map.sources.indexOf(source)];
+      expect([text('app.ts') === readFileSync(resolve(app, 'app.ts'), 'utf8'), text('shared/fail.ts') === readFileSync(resolve(dir, 'shared/fail.ts'), 'utf8')], out).toEqual([true, true]);
+    }
+    expect(JSON.parse(readFileSync(resolve(hidden, `${entry(hidden)}.map`), 'utf8')).sources).toEqual(expect.arrayContaining(['app.ts', 'shared/fail.ts', 'exact/rt.js', 'exact/ts-data.js']));
+    // The receipt's file cards are every file of the tree, the maps among them, as a build is compared (serve.mjs
+    // `builtAppMatches`), and it keeps the maps' mode; one without maps records none.
+    const { buildFileCards } = await import('../web/serve.mjs');
+    for (const [out, mode] of [[off, undefined], [hidden, 'hidden'], [linked, 'linked']]) {
+      expect(marker(out).files, out).toEqual(buildFileCards(out));
+      expect(marker(out).sourceMaps, out).toBe(mode);
+    }
+    expect(marker(hidden).files.map((card) => card.name)).toEqual(expect.arrayContaining(maps(hidden)));
+    // `serve` builds a site again as it was built once a source changes: its maps too.
+    serve = await serving(root, hidden);
+    writeFileSync(resolve(app, 'app.contract'), readFileSync(resolve(app, 'app.contract'), 'utf8').replace('text later.text testId="later"\n', 'text later.text testId="later"\n      text "Edited."\n'));
+    expect((await serve.get('/')).status).toBe(200);
+    expect([readFileSync(resolve(hidden, entry(hidden)), 'utf8').includes('Edited.'), maps(hidden).length, marker(hidden).sourceMaps]).toEqual([true, scripts(hidden).length, 'hidden']);
+    // serve sends a map as any file of the site; hosted without its maps, as hidden's are meant to be, the site is served as it is.
+    const served = entry(hidden);
+    expect((await fetch(`http://127.0.0.1:${serve.port}/${served}.map`)).status).toBe(200);
+    for (const name of maps(hidden)) renameSync(resolve(hidden, name), resolve(dir, name));
+    for (const [path, status] of [[`/${served}`, 200], [`/${served}.map`, 404]]) expect([path, (await fetch(`http://127.0.0.1:${serve.port}${path}`)).status]).toEqual([path, status]);
+  } finally {
+    await serve?.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 180000);
+
+// A release's stack frames name its entry and chunks: read through their maps (hidden), each lands on the line of the
+// TypeScript that threw, in app.ts, in a module it mounts, and after an await.
+test('an error thrown in app.ts, a module it mounts or after an await maps back through its script\'s source map to its own file and line', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..'), dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-maps-thrown-'))), app = mappedApp(dir), out = resolve(app, 'dist');
+  let browser, server;
+  try {
+    mappedBuild(root, app, out, '--source-maps', 'hidden');
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(resolve(out, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(server.url.href);
+    const ids = ['here', 'mount', 'later'];
+    await page.waitForFunction((ids) => ids.every((id) => document.querySelector(`[data-testid=${id}]`)?.textContent.startsWith('Error: ')), ids);
+    const lineOf = (file, text) => readFileSync(file, 'utf8').split('\n').findIndex((line) => line.includes(text)) + 1;
+    const expected = { here: ['app.ts', lineOf(resolve(app, 'app.ts'), "'thrown in app.ts'")], mount: ['shared/fail.ts', lineOf(resolve(dir, 'shared/fail.ts'), "'thrown in the mount'")],
+      later: ['app.ts', lineOf(resolve(app, 'app.ts'), "'thrown after an await'")] };
+    for (const id of ids) {
+      const stack = await page.getByTestId(id).textContent();
+      // The first frame: the function that threw, at a line and column (each from 1) of a script the page loaded.
+      const [, script, line, column] = /\/([\w.-]+\.js):(\d+):(\d+)/.exec(stack) ?? [];
+      expect(script, stack).toBeDefined();
+      const map = JSON.parse(readFileSync(resolve(out, `${script}.map`), 'utf8'));
+      expect([id, original(map, Number(line) - 1, Number(column) - 1)], stack).toEqual([id, expected[id]]);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });
+  }
+}, 120000);

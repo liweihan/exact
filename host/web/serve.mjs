@@ -1323,8 +1323,8 @@ function settleBuild(dist) {
   // On the target it was built for (the JS target's marker says so; the wasm target's says no target), and as what it
   // was: a release site (`web-build --out`, its marker says so) is built again as one, into its directory; a
   // development build into its.
-  const target = marker.target === 'js' ? [] : ['--wasm'], release = marker.release ? ['--out', dist] : [];
-  const built = spawnSync(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url)), app, ...target, ...release],
+  const target = marker.target === 'js' ? [] : ['--wasm'], release = marker.release ? ['--out', dist] : [], maps = marker.sourceMaps ? ['--source-maps', marker.sourceMaps] : [];
+  const built = spawnSync(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url)), app, ...target, ...release, ...maps],
     { stdio: 'inherit', env: { ...process.env, EXACT_APP_DIR: app, ...(marker.release ? {} : { EXACT_WEB_DIST: dist }) } });
   return built.status === 0 ? 0 : built.status ?? 1;
 }
@@ -1364,9 +1364,9 @@ export function rebuildOnChange(dist, build = null) {
   const app = sourcesOf(dist, marker.app?.id);
   if (!app || (!marker.release && resolve(dist) !== webDist())) return null;
   const out = resolve(dist), receipt = () => { try { return statSync(resolve(dist, '.exact-build.json')).mtimeMs; } catch { return 0; } };
-  const target = marker.target === 'js' ? [] : ['--wasm'], release = marker.release ? ['--out', dist] : [];
+  const target = marker.target === 'js' ? [] : ['--wasm'], release = marker.release ? ['--out', dist] : [], maps = marker.sourceMaps ? ['--source-maps', marker.sourceMaps] : [];
   build ??= () => new Promise((done) => {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url)), app, ...target, ...release],
+    const child = spawn(process.execPath, [fileURLToPath(new URL('./build.mjs', import.meta.url)), app, ...target, ...release, ...maps],
       { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, EXACT_APP_DIR: app, ...(marker.release ? {} : { EXACT_WEB_DIST: dist }) } });
     let said = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => { said += d; });
