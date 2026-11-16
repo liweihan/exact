@@ -1214,9 +1214,10 @@ component App
 
 /// LLP 1116.004 D9: a status is a `Badge`, not coloured text: its label in a
 /// capsule that keeps its own size at the start of a column and centred in a
-/// row, never stretched; its ink legible on its fill in either scheme (dark
-/// on a light system hue, white on the others, the platform's own on the
-/// accent and on the neutral grey); and a reader hears its text.
+/// row, never stretched; its ink legible on its fill in either scheme, in
+/// every palette and under a theme (every colour role a tint under the
+/// label's own ink, the label's ink on the neutral grey); and a reader hears
+/// its text.
 #[test]
 fn exact_content_draws_a_status_badge() {
     use exact_kernel::style::roles::role;
@@ -1298,40 +1299,35 @@ component App
             c.frame
         );
     }
-    let (full, new) = (&row[0], &row[1]);
-    assert_eq!(
-        full.0.color_scheme_dark(),
-        Some(false),
-        "dark ink on orange"
-    );
-    assert_eq!(full.1.style.text_color, named("-exact-label"));
-    // White on a hue white reads on, as UIKit's filled button and badge: the
-    // label's ink in the dark scheme, the fill in the page's own.
-    for (c, t) in &row[2..] {
+    // LLP 1116.007 D3.10: a colour role is a tint, not a fill under one ink (white is 3.5:1
+    // on the system blue in Apple's palette and 2.4:1 on it in the neutral look's dark, black
+    // 4.2:1 on the neutral look's green there, and a theme moves any hue): the role at 16% on
+    // a layer under the label, which keeps its own ink in the page's scheme, so it reads on
+    // every role.
+    for ((c, t), role) in row.iter().zip([
+        "-exact-system-orange",
+        "AccentColor",
+        "-exact-system-indigo",
+        "-exact-system-red",
+    ]) {
         let word = t.props.str(PropId::Text);
         assert_eq!(c.color_scheme_dark(), None, "{word:?}");
-        assert_eq!(t.color_scheme_dark(), Some(true), "{word:?}");
-        assert_eq!(t.style.text_color, named("-exact-label"));
+        assert_eq!(t.color_scheme_dark(), None, "{word:?}");
+        assert_eq!(t.style.text_color, named("-exact-label"), "{word:?}");
+        let tint = k.node(c.children()[0]).unwrap();
+        assert_eq!(tint.style.background_color, Some(named(role)), "{word:?}");
+        assert!(
+            (tint.style.opacity - 0.16).abs() < 1e-3,
+            "{word:?}: {}",
+            tint.style.opacity
+        );
+        assert!(
+            c.style
+                .background_color
+                .is_none_or(|c| c.resolve(false).a() == 0),
+            "{word:?}: the capsule paints nothing of its own: the layer is the tint"
+        );
     }
-    // LLP 1116.007 D3.10: the accent is a tint, not a fill under white ink (1.4:1 on
-    // yellow, 3.5:1 on the system blue, against a caption's 4.5:1): the accent at 16% on a
-    // layer under the label, which keeps its own ink, so it reads on every accent.
-    assert_eq!(new.0.color_scheme_dark(), None);
-    assert_eq!(new.1.style.text_color, named("-exact-label"));
-    let tint = k.node(new.0.children()[0]).unwrap();
-    assert_eq!(tint.style.background_color, Some(named("AccentColor")));
-    assert!(
-        (tint.style.opacity - 0.16).abs() < 1e-3,
-        "{}",
-        tint.style.opacity
-    );
-    assert!(
-        new.0
-            .style
-            .background_color
-            .is_none_or(|c| c.resolve(false).a() == 0),
-        "the capsule paints nothing of its own: the layer is the tint"
-    );
 }
 
 /// LLP 1116.007 D3.10: `SummaryCard` cannot know its page, and the secondary

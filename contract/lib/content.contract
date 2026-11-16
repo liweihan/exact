@@ -206,20 +206,22 @@ shape BadgePreferences
 
 // A status in a word, as "Full", "Cancelled" or "Locked": the label in a
 // capsule, in the caption style (semibold), so a state reads as text, never
-// as a colour alone. `tint` is its fill: `none` the neutral grey, the accent
-// (`some("AccentColor")`) as a tint (the accent at 16% under the label's own
-// ink, which reads on every accent in either scheme: a solid accent under
-// white ink is 1.4:1 on yellow and 3.5:1 on the system blue, short of the
-// 4.5:1 a caption needs), or a state's hue (`some("-exact-system-orange")`
-// for Full, the system red for Cancelled, green for Open). On a hue the ink
-// is white (the label's in the dark scheme, the fill in the page's), as UIKit
-// draws a filled button's title and a badge's count on any colour (black on
-// red was the tell, polls); the light hues, green, mint,
-// teal, cyan, yellow and orange, which white fails (green is 2.2:1), keep
-// dark ink. It keeps its own size: centred in a row, beside a title that
-// gives way (`flex=1 min-width=0`), and at the start of a column.
+// as a colour alone. `tint` is its fill: `none` the neutral grey, or a colour
+// role, the accent (`some("AccentColor")`) or a state's hue
+// (`some("-exact-system-orange")` for Full, the system red for Cancelled,
+// green for Open), drawn as a tint: the role at 16% under the label's own
+// ink, which reads on every role in either scheme, whatever palette or theme
+// resolves it. No one ink reads on every solid hue: white is 3.5:1 on the
+// system blue in Apple's palette and 2.4:1 to 2.8:1 on every hue that is not
+// a light one in the neutral look's dark scheme (Linux's and Windows'), black
+// 3.7:1 to 4.2:1 on its light hues there, and a theme moves any hue (a house
+// red of `oklch(0.72 0.13 25)` in dark is 2.6:1 under white), so an ink
+// picked by the hue's name read on one palette and failed on another. It
+// keeps its own size: centred in a row, beside a title that gives way
+// (`flex=1 min-width=0`), and at the start of a column.
 // Windows contrast themes use the system's highlight/text pair for role tints,
-// as WinUI's InfoBadge does. Literal fills retain the caller's choice.
+// as WinUI's InfoBadge does. A literal fill (`some("#123456")`) is the
+// caller's choice, drawn solid under white ink.
 // Call: Badge(label="Full", tint=some("-exact-system-orange"))
 component Badge
   props
@@ -235,14 +237,11 @@ component Badge
       else if fill == "-exact-tertiary-fill"
         row padding="2px 8px" border-radius=999 background-color=fill
           text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
-      else if fill == "AccentColor"
+      else if fill.startsWith("-exact-") or fill == "AccentColor"
         row position="relative" padding="2px 8px" border-radius=999 overflow="hidden"
-          view position="absolute" inset=0 background-color="AccentColor" opacity=0.16 aria-hidden=true
+          view position="absolute" inset=0 background-color=fill opacity=0.16 aria-hidden=true
           text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
             position="relative"
-      else if ["-exact-system-green", "-exact-system-mint", "-exact-system-teal", "-exact-system-cyan", "-exact-system-yellow", "-exact-system-orange"].includes(fill)
-        row padding="2px 8px" border-radius=999 background-color=fill color-scheme="light"
-          text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
       else
         row padding="2px 8px" border-radius=999 background-color=fill
           text label font="-exact-caption1" font-weight=600 white-space="nowrap" color="-exact-label"
