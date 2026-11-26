@@ -257,6 +257,33 @@ pub struct Paragraph {
     pub text_box_edge: crate::TextBoxEdge,
 }
 
+impl OverflowWrap {
+    /// The `overflow-wrap` a line breaker uses for a paragraph of `texts`.
+    /// Korean keeps its words whole (`exact_textflow::chrome_break`), so where
+    /// the paragraph holds Hangul `normal` reads `anywhere`, as the web
+    /// shell's Korean page has it: a word longer than its line breaks inside
+    /// rather than past its box, and the others still break only between
+    /// them. The computed value stays what the author said; every measurer
+    /// and painter breaks by this one, so a paragraph is drawn where it was
+    /// measured.
+    pub fn used<'a>(self, mut texts: impl Iterator<Item = &'a str>) -> Self {
+        if self == OverflowWrap::Normal && texts.any(exact_textflow::holds_hangul) {
+            OverflowWrap::Anywhere
+        } else {
+            self
+        }
+    }
+}
+
+impl TextMeasureRequest<'_> {
+    /// [`OverflowWrap::used`] for this request's paragraph and runs.
+    pub fn overflow_wrap(&self) -> OverflowWrap {
+        self.paragraph
+            .overflow_wrap
+            .used(self.runs.iter().map(|run| &*run.text))
+    }
+}
+
 impl TextAlign {
     /// CSS's `start` and `end` as `left` or `right` for a paragraph whose
     /// base direction is `direction`; every other value is already physical.
@@ -807,7 +834,7 @@ impl MonospaceMeasurer {
             &text,
             exact_textflow::Options {
                 white_space: request.paragraph.white_space.model(),
-                overflow_wrap: match request.paragraph.overflow_wrap {
+                overflow_wrap: match request.overflow_wrap() {
                     OverflowWrap::Normal => exact_textflow::OverflowWrap::Normal,
                     OverflowWrap::BreakWord => exact_textflow::OverflowWrap::BreakWord,
                     OverflowWrap::Anywhere => exact_textflow::OverflowWrap::Anywhere,
@@ -1049,9 +1076,10 @@ impl MonospaceMeasurer {
             AxisOffer::MaxContent => None,
             AxisOffer::MinContent => Some(0.0),
         };
-        let breaks_words = request.paragraph.overflow_wrap != OverflowWrap::Normal
+        let overflow_wrap = request.overflow_wrap();
+        let breaks_words = overflow_wrap != OverflowWrap::Normal
             && (!matches!(request.width, AxisOffer::MinContent)
-                || request.paragraph.overflow_wrap == OverflowWrap::Anywhere);
+                || overflow_wrap == OverflowWrap::Anywhere);
         let empty = MonoLine {
             width: 0.0,
             above: line_height * self.baseline_frac,

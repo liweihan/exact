@@ -55,12 +55,65 @@ pub(crate) fn breaks(before: char, after: char) -> bool {
     PAIRS[BEFORE[b] as usize] >> AFTER[a] & 1 == 1
 }
 
+/// Whether a Korean word goes on between `before` and `after`: two letters or
+/// digits, either of them Hangul, a combining mark standing for its base.
+/// Blink keeps such a pair together under CSS `word-break: keep-all`
+/// (`ShouldKeepAfterKeepAll`, `text_break_iterator.cc`: both of general
+/// category L or N, neither of a dictionary script), which the web shell
+/// sets on a page whose language is Korean; UIKit's labels keep a Hangul word
+/// whole the same way (`NSLineBreakStrategy.hangulWordPriority`). So a line
+/// breaks between Korean words, at their spaces and punctuation, never inside
+/// one: `확인해 주세|요` and `스타일리스|트` were Chrome's `normal` breaks.
+/// The walker keeps it wherever Hangul stands, since a native host's text
+/// carries no language here; a word longer than its line breaks inside where
+/// `overflow-wrap` lets it, which a Korean paragraph's does
+/// ([`holds_hangul`]). Pairs without Hangul are unchanged.
+pub(crate) fn keeps_korean_word(before_before: Option<char>, before: char, after: char) -> bool {
+    use unicode_linebreak::{break_property, BreakClass};
+    let class = |c: char| break_property(c as u32);
+    let base = if class(before) == BreakClass::CombiningMark {
+        match before_before {
+            Some(c) => c,
+            None => return false,
+        }
+    } else {
+        before
+    };
+    let letter = |c: char| c.is_alphanumeric() && class(c) != BreakClass::ComplexContext;
+    letter(base) && letter(after) && (hangul(base) || hangul(after))
+}
+
+/// Whether `text` holds a letter of Hangul. Its words are kept whole
+/// ([`keeps_korean_word`]), so a word longer than its line has no break
+/// unless `overflow-wrap` lets one in: the kernel reads `normal` as
+/// `anywhere` for such a paragraph, as the web shell gives a Korean page, and
+/// it breaks between its words while they fit and inside one only where it
+/// does not, never past its box.
+pub fn holds_hangul(text: &str) -> bool {
+    text.chars().any(hangul)
+}
+
+/// A letter of Script=Hangul: the conjoining jamo (U+1100.., U+A960..,
+/// U+D7B0..), the compatibility and half-width jamo, and the syllables.
+fn hangul(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x1100..=0x11ff
+            | 0x3131..=0x318e
+            | 0xa960..=0xa97c
+            | 0xac00..=0xd7a3
+            | 0xd7b0..=0xd7fb
+            | 0xffa0..=0xffdc
+    )
+}
+
 /// The walker's choice between `before` and `after` where it does not defer
 /// to UAX #14: `None` defers. The host's ordinary paragraphs give this to
 /// their line breaker so both paths break alike (LLP 1085.000 G6): a break
 /// follows a space and never precedes one; `-` before a digit breaks only
-/// after a letter or digit (a URL, not a negative number); otherwise
-/// Chrome's Latin-1 pair table. Hard breaks and dictionary scripts defer.
+/// after a letter or digit (a URL, not a negative number); none inside a
+/// Korean word ([`keeps_korean_word`]); otherwise Chrome's Latin-1 pair
+/// table. Hard breaks and dictionary scripts defer.
 pub fn chrome_break(before_before: Option<char>, before: char, after: char) -> Option<bool> {
     let space = |c: char| matches!(c, ' ' | '\t');
     let hard = |c: char| {
@@ -78,6 +131,8 @@ pub fn chrome_break(before_before: Option<char>, before: char, after: char) -> O
         Some(true)
     } else if before == '-' && after.is_ascii_digit() {
         Some(before_before.is_some_and(|c| c.is_ascii_alphanumeric()))
+    } else if keeps_korean_word(before_before, before, after) {
+        Some(false)
     } else if latin1(before) && latin1(after) && !(before == '-' && !after.is_ascii()) {
         Some(breaks(before, after))
     } else {

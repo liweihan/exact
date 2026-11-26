@@ -262,7 +262,7 @@ package struct Spec: Hashable {
         self.align = align
         self.lineClamp = lineClamp
         self.color = color
-        self.overflowWrap = overflowWrap
+        self.overflowWrap = Spec.usedOverflowWrap(overflowWrap, runs: runs)
         self.direction = direction
         self.whiteSpace = whiteSpace
         self.strut = strut
@@ -276,6 +276,28 @@ package struct Spec: Hashable {
         self.textBoxOver = textBoxOver
         self.textBoxUnder = textBoxUnder
         self.balance = balance
+    }
+    /// The `overflow-wrap` a line breaker uses for `runs`, as the kernel's
+    /// `OverflowWrap::used` gives the measurer: a paragraph holding Hangul
+    /// keeps its words whole (textflow `keeps_korean_word`) and reads
+    /// `normal` (0) as `anywhere` (2), so a word longer than its line breaks
+    /// inside it rather than past its box. Every Spec, measured or painted,
+    /// is made here, so a paragraph is drawn where it was measured. The
+    /// ranges are textflow's `hangul`.
+    package static func usedOverflowWrap(_ wrap: Int, runs: [Run]) -> Int {
+        guard wrap == 0 else { return wrap }
+        let hangul = runs.contains { run in
+            run.text.unicodeScalars.contains { scalar in
+                switch scalar.value {
+                case 0x1100...0x11FF, 0x3131...0x318E, 0xA960...0xA97C, 0xAC00...0xD7A3,
+                     0xD7B0...0xD7FB, 0xFFA0...0xFFDC:
+                    return true
+                default:
+                    return false
+                }
+            }
+        }
+        return hangul ? 2 : wrap
     }
 }
 

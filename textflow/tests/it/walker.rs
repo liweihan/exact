@@ -737,6 +737,66 @@ fn east_asian_brackets_and_quotes_break_as_chrome() {
     }
 }
 
+/// A line breaks between Korean words and never inside one, as Chrome does
+/// under `word-break: keep-all` and UIKit's labels do: a pair of letters or
+/// digits with Hangul on either side keeps together (HanaWeb's App broke
+/// `확인해 주세|요.` and `Alice 스타일리스|트` at its largest text size). Spaces,
+/// punctuation and symbols still break as before, and so does a pair without
+/// Hangul.
+#[test]
+fn a_korean_word_stays_whole() {
+    for marked in [
+        "확/인/해 |주/세/요.",
+        "Alice |스/타/일/리/스/트",
+        "2/0/2/6/년 |1/1/월",
+        "H/a/n/a/는 |좋/아/요",
+        "커/피(/C/o/f/f/e/e)",
+        "ㅋ/ㅋ/ㅋ",
+        "좋/아/요|😀",
+        "국/語|中|文",
+    ] {
+        assert_marked_breaks(marked);
+    }
+    // A combining mark stands for its base, as Blink reads it.
+    assert_marked_breaks("e\u{301}/한");
+    assert_eq!(
+        ranges("확인해 주세요.", 48.0, OverflowWrap::Normal),
+        [("확인해 ".into(), 24.0), ("주세요.".into(), 32.0)]
+    );
+    assert_eq!(
+        ranges("Alice 스타일리스트", 80.0, OverflowWrap::Normal),
+        [("Alice ".into(), 40.0), ("스타일리스트".into(), 48.0)]
+    );
+    // A word longer than its line follows `overflow-wrap`: whole under
+    // `normal`, broken where it must under `anywhere`.
+    assert_eq!(
+        ranges("스타일리스트", 32.0, OverflowWrap::Normal),
+        [("스타일리스트".into(), 48.0)]
+    );
+    assert_eq!(
+        ranges("스타일리스트", 32.0, OverflowWrap::Anywhere),
+        [("스타일리".into(), 32.0), ("스트".into(), 16.0)]
+    );
+}
+
+/// The painted hosts' line breaker takes the same rule through
+/// `chrome_break`, so both paths keep a Korean word whole.
+#[test]
+fn chrome_break_keeps_a_korean_word() {
+    use exact_textflow::chrome_break;
+    assert_eq!(chrome_break(Some('주'), '세', '요'), Some(false));
+    assert_eq!(chrome_break(Some('리'), '스', '트'), Some(false));
+    assert_eq!(chrome_break(Some('a'), 'a', '는'), Some(false));
+    assert_eq!(chrome_break(Some('0'), '6', '년'), Some(false));
+    assert_eq!(chrome_break(Some('e'), '\u{301}', '한'), Some(false));
+    assert_eq!(chrome_break(Some('해'), ' ', '주'), Some(true));
+    assert_eq!(chrome_break(Some('주'), '세', ' '), Some(false));
+    // Punctuation, symbols and pairs without Hangul defer to UAX #14.
+    assert_eq!(chrome_break(Some('아'), '요', '😀'), None);
+    assert_eq!(chrome_break(Some('커'), '피', '('), None);
+    assert_eq!(chrome_break(Some('中'), '中', '文'), None);
+}
+
 /// LB19a's East Asian neighbours are East_Asian_Width F, W or H: `㉈` is A,
 /// so a quote beside it stays glued.
 #[test]

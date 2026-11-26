@@ -40,6 +40,7 @@ mod image;
 mod inline_edges;
 mod inline_image;
 mod invocation;
+mod korean_text;
 mod layout_equality;
 mod list_insert;
 mod live_time;

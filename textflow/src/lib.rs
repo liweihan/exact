@@ -13,7 +13,7 @@ mod balance;
 pub use balance::{balanced_breaks, balanced_width, BALANCE_MAX_LINES};
 mod bands;
 mod chrome;
-pub use chrome::chrome_break;
+pub use chrome::{chrome_break, holds_hangul};
 mod collapse;
 mod flow;
 mod geometry;

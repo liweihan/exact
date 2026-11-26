@@ -105,6 +105,12 @@
      reader's setting or the agent's `prefer root-font-size` says otherwise),
      as the kernel resolves an `em` under no sized ancestor. */
   body { font: 1rem system-ui, sans-serif; }
+  /* Korean breaks a line between its words, never between the syllables of one (CSS Text 3 §5.2
+     `keep-all`), as UIKit keeps a Hangul word whole and the native hosts' line breaker does
+     (textflow `keeps_korean_word`); a word longer than its line breaks inside, not past its box
+     (`anywhere`, as the kernel reads `normal` for Korean text). Both are inherited from the root,
+     so an author's own `overflow-wrap` on any node still holds below it. */
+  :root:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
   button, input, textarea { all: unset; display: block; box-sizing: content-box; cursor: default; }
   /* Native text fields keep the UA's chrome and content-box sizing, with
      the common reset's inherited typography (LLP 1104 D4, D8). */

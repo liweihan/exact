@@ -220,6 +220,13 @@ pub struct Spec {
 }
 
 impl Spec {
+    /// The `overflow-wrap` its lines break by, measured and painted alike
+    /// ([`exact_kernel::OverflowWrap::used`]).
+    pub(crate) fn used_overflow_wrap(&self) -> exact_kernel::OverflowWrap {
+        self.overflow_wrap
+            .used(self.runs.iter().map(|run| run.text.as_str()))
+    }
+
     /// CSS white space collapsing, before shaping (LLP 1053 G5): the shaper
     /// shapes what it is given, the browser collapses first. Collapsed runs are
     /// the spec's identity, so equal renderings share one shape.

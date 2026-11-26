@@ -163,7 +163,7 @@ pub(super) fn request(
             exact_kernel::TextAlign::Right | exact_kernel::TextAlign::End => 2,
             exact_kernel::TextAlign::Justify => 3,
         };
-        let wrap = match r.paragraph.overflow_wrap {
+        let wrap = match r.overflow_wrap() {
             exact_kernel::OverflowWrap::Normal => 0,
             exact_kernel::OverflowWrap::BreakWord => 1,
             exact_kernel::OverflowWrap::Anywhere => 2,

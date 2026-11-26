@@ -563,7 +563,7 @@ impl CallbackMeasurer {
                 TextAlign::Justify => 3,
             },
             line_clamp: request.paragraph.line_clamp,
-            overflow_wrap: request.paragraph.overflow_wrap as u8,
+            overflow_wrap: request.overflow_wrap() as u8,
             white_space: request.paragraph.white_space as u8,
             direction: request.paragraph.direction as u8,
             exclusions: shapes.flat.as_ptr(),

@@ -231,7 +231,7 @@ impl FlowSource {
             let b = clusters.partition_point(|c| c.range.start < range.end);
             (prefix[b] - prefix[a]) as f32
         };
-        let overflow_wrap = match source.spec.overflow_wrap {
+        let overflow_wrap = match source.spec.used_overflow_wrap() {
             exact_kernel::OverflowWrap::Normal => exact_textflow::OverflowWrap::Normal,
             exact_kernel::OverflowWrap::BreakWord => exact_textflow::OverflowWrap::BreakWord,
             exact_kernel::OverflowWrap::Anywhere => exact_textflow::OverflowWrap::Anywhere,

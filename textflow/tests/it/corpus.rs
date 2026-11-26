@@ -15,21 +15,33 @@ const ENGINES: [&str; 3] = ["chrome", "webkit", "firefox"];
 
 /// Per corpus and engine (Chrome, WebKit, Firefox): the engine's starts the
 /// walker lacks, and the walker's the engine lacks. The walker follows Blink,
-/// so Chrome's column is the one kept at zero; the others record where the
-/// browsers disagree with it. The scorecard is exact, so any change updates it.
+/// so Chrome's column is the one kept at zero, but for Korean (below); the
+/// others record where the browsers disagree with it. The scorecard is exact,
+/// so any change updates it.
 /// Chrome's five extras are compounds `Intl.Segmenter` splits and Chrome's
 /// line breaker keeps whole (`วสันต|ฤดู`). WebKit (Safari 27) also breaks
 /// after a closing `”` before Hangul or Myanmar (`못해!”|하고`). Firefox 156
 /// breaks before a zero-width space rather than after it (most of Khmer's),
 /// before Myanmar `။`, inside URLs after `/`, and never before small kana.
+///
+/// Korean is a Korean page of the web shell, which sets `word-break: keep-all`
+/// there, and the walker keeps a Korean word whole wherever Hangul stands
+/// (`chrome::keeps_korean_word`), since a native host's text carries no
+/// language. So against Chrome, a Korean corpus differs only where keep-all
+/// also keeps Hanja together (`東|光學校`, the walker's extras), and the
+/// mixed text, which is no Korean page, only inside its Korean words, which
+/// Chrome breaks between syllables there (`다|음`, the six missing). WebKit's
+/// and Firefox's Korean lines were recorded under `word-break: normal`, before
+/// the page carried the shell's rule; `record.mjs webkit firefox` on a Mac
+/// records them again.
 type Score = (usize, usize);
 const SCORECARD: &[(&str, [Score; 3])] = &[
-    ("mixed-app-text", [(0, 0), (0, 0), (5, 0)]),
+    ("mixed-app-text", [(6, 0), (6, 0), (11, 0)]),
     ("en-gatsby-opening", [(0, 0), (0, 0), (0, 0)]),
     ("ja-rashomon", [(0, 0), (0, 0), (0, 0)]),
     ("ja-kumo-no-ito", [(0, 0), (0, 0), (0, 53)]),
-    ("ko-unsu-joh-eun-nal", [(0, 0), (8, 0), (1, 0)]),
-    ("ko-sonagi", [(0, 0), (0, 0), (0, 0)]),
+    ("ko-unsu-joh-eun-nal", [(0, 7), (1046, 0), (1039, 0)]),
+    ("ko-sonagi", [(0, 2), (1075, 0), (1075, 0)]),
     ("zh-zhufu", [(0, 0), (0, 0), (0, 0)]),
     ("zh-guxiang", [(0, 0), (0, 0), (0, 0)]),
     ("th-nithan-vetal-story-1", [(0, 0), (0, 0), (2, 0)]),

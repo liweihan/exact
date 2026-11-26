@@ -221,6 +221,9 @@ fn layout<const PAINT: bool>(
     min_content: bool,
 ) -> Wrapped<PAINT> {
     let white_space = paragraph.white_space.model();
+    let overflow_wrap = paragraph
+        .overflow_wrap
+        .used(runs.iter().map(|run| &*run.text));
     let collapsed = exact_textflow::collapse(runs, white_space);
     let mut out = Wrapped {
         lines: if PAINT {
@@ -234,8 +237,8 @@ fn layout<const PAINT: bool>(
         trailing: 0,
         clamp: paragraph.line_clamp as usize,
         keeps: white_space.preserves(),
-        breaks_words: paragraph.overflow_wrap != OverflowWrap::Normal
-            && (!min_content || paragraph.overflow_wrap == OverflowWrap::Anywhere),
+        breaks_words: overflow_wrap != OverflowWrap::Normal
+            && (!min_content || overflow_wrap == OverflowWrap::Anywhere),
         limit: if white_space.wraps() { limit } else { None },
     };
     let text = |index: usize| {

@@ -457,7 +457,7 @@ impl ShapedSource {
         } else {
             parley::TextWrapMode::NoWrap
         };
-        let overflow_wrap = match spec.overflow_wrap {
+        let overflow_wrap = match spec.used_overflow_wrap() {
             exact_kernel::OverflowWrap::Normal => parley::OverflowWrap::Normal,
             exact_kernel::OverflowWrap::BreakWord => parley::OverflowWrap::BreakWord,
             exact_kernel::OverflowWrap::Anywhere => parley::OverflowWrap::Anywhere,

@@ -748,6 +748,12 @@ fn opportunities(text: &str, words: &[usize]) -> Vec<usize> {
                 words.peek() == Some(&at)
             } else if previous == '-' && ch.is_ascii_digit() {
                 before_before.is_ascii_alphanumeric()
+            } else if chrome::keeps_korean_word(
+                Some(before_before).filter(|&c| c != '\0'),
+                previous,
+                ch,
+            ) {
+                false
             } else if latin1(previous) && latin1(ch) && !(previous == '-' && !ch.is_ascii()) {
                 chrome::breaks(previous, ch)
             } else {

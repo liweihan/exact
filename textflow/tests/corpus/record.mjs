@@ -4,7 +4,11 @@
 // break-opportunity set, and fonts decide nothing. Beside them, each engine's
 // `Intl.Segmenter` word boundaries between two letters of Thai, Lao, Khmer or
 // Myanmar, which the web host hands the walker. `tests/it/corpus.rs` scores
-// the walker against each engine.
+// the walker against each engine. The page carries the web shell's word-break
+// for Korean (`host/web/index.html`: `:root:lang(ko) { word-break: keep-all }`;
+// here on each corpus's own `lang`), so a Korean corpus is recorded as a Korean
+// page of the shell breaks; its `overflow-wrap: anywhere` adds no opportunity,
+// only a break where nothing fits, so the page keeps `normal`.
 //
 //   bun textflow/tests/corpus/record.mjs [--pretext <checkout>] [chrome] [webkit] [firefox]
 //
@@ -85,7 +89,7 @@ function measure(corpora) {
     const div = document.createElement('div');
     div.lang = c.lang;
     div.dir = c.dir;
-    div.style.cssText = `width:0;font:${c.font};line-height:4;white-space:normal;overflow-wrap:normal;word-break:normal;line-break:auto`;
+    div.style.cssText = `width:0;font:${c.font};line-height:4;white-space:normal;overflow-wrap:normal;line-break:auto`;
     div.textContent = text;
     document.body.append(div);
     const node = div.firstChild;
@@ -118,7 +122,7 @@ function measure(corpora) {
 
 function page(corpora) {
   const data = JSON.stringify(corpora.map(c => ({ ...c, paragraphs: c.paragraphs.map(p => p.text) })));
-  return `<!doctype html><meta charset=utf-8><body><script>
+  return `<!doctype html><meta charset=utf-8><style>:lang(ko) { word-break: keep-all; }</style><body><script>
 ${measure};
 let payload;
 try { payload = JSON.stringify({ agent: navigator.userAgent, paragraphs: measure(${data.replace(/</g, '\\u003c')}) }); }
