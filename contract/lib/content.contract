@@ -296,11 +296,18 @@ component RoundButton
 // not yet told), "correct" (the system green and a check), "wrong" (the
 // system red and a cross), "dimmed" (the rest, once told) or "chosen" (the
 // person's own pick once told or closed, a closed poll's vote: the selected
-// look, disabled, so it stays marked while the rest dim). The green takes
-// dark ink and the red white, in either scheme, and a mark beside the label
-// says what the colour says; the mark grows with the text (`rem`), as a
-// symbol beside a UIKit button's title does. Told, dimmed and chosen tiles
-// are disabled. A reader hears the label and its status ("Paris, correct").
+// look, disabled, so it stays marked while the rest dim). A told tile is the
+// hue as a tint, 16% on a layer under the label's own ink, in an outline of
+// the hue, and a mark beside the label says what the colour says. No one ink
+// reads on every solid hue: black on the system green is 4.2:1 and white on
+// the system red 2.6:1 in the neutral look's dark scheme, white on Apple's red
+// 3.4:1, and a theme moves any hue, so an ink picked by the hue's name read on
+// one palette and failed on another; the tint reads in either scheme on any.
+// A told tile is the result a person reads, so it is drawn whole, not dimmed
+// as a disabled control is (it writes its own `opacity`). The mark grows with
+// the text (`rem`), as a symbol beside a UIKit button's title does. Told,
+// dimmed and chosen tiles are disabled. A reader hears the label and its
+// status ("Paris, correct").
 // As a row of a grouped list (a poll's options in a `section`) the tile is
 // the list's own cell on every host (`-exact-row-look`): its tile's look
 // gives way to the row's, and the selected and chosen tiles' checkmark is the
@@ -320,13 +327,16 @@ component AnswerTile
   derive ink = (contrast ? "HighlightText" : "-exact-label")
   view
     if status == "correct" or status == "wrong"
-      button appearance="none" press=press disabled=true testId=testId aria-label=`${label}, ${status}`
-        -exact-row-look="platform" display="flex" align-items="center" gap=12 padding="14px 16px" border-radius=12
-        border="2px solid transparent" color=ink color-scheme=(status == "correct" ? "light" : "dark")
-        background-color=(contrast ? "Highlight" : status == "correct" ? "-exact-system-green" : "-exact-system-red")
-        text label flex=1 min-width=0 font="-exact-headline" text-align="start" aria-hidden=true
+      button appearance="none" press=press disabled=true opacity=1 testId=testId aria-label=`${label}, ${status}`
+        -exact-row-look="platform" position="relative" overflow="hidden" display="flex" align-items="center" gap=12
+        padding="14px 16px" border-radius=12 border="2px solid transparent" color=ink
+        border-color=(contrast ? "Highlight" : status == "correct" ? "-exact-system-green" : "-exact-system-red")
+        background-color=(contrast ? "Highlight" : "transparent")
+        if not contrast
+          view position="absolute" inset=0 background-color=(status == "correct" ? "-exact-system-green" : "-exact-system-red") opacity=0.16 aria-hidden=true
+        text label flex=1 min-width=0 font="-exact-headline" text-align="start" position="relative" aria-hidden=true
         image (status == "correct" ? "symbol:checkmark" : "symbol:close") width="1.375rem" height="1.375rem"
-          object-fit="contain" flex-shrink=0 aria-hidden=true color=ink
+          object-fit="contain" flex-shrink=0 position="relative" aria-hidden=true color=ink
     else
       button appearance="none" press=press disabled=(status == "dimmed" or status == "chosen") testId=testId
         aria-label=(status == "selected" or status == "chosen" ? `${label}, selected` : label)

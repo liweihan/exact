@@ -957,9 +957,9 @@ component App
 /// LLP 1116.003 D4: emphasis is a part. `RoundButton` is the platform's own
 /// button as an 80-point circle, filled with its `tint` (the neutral grey
 /// for `none`, the hue at low opacity for a light one); `AnswerTile` is a
-/// tile whose status is its fill, legible in both schemes: the green under
-/// dark ink, the red under white, whatever the app's scheme. Both pass their
-/// press, `disabled` and `testId` through.
+/// tile whose status is its fill, legible in both schemes: the hue as a tint
+/// under the label's own ink, whatever the palette or theme resolves it to.
+/// Both pass their press, `disabled` and `testId` through.
 #[test]
 fn exact_content_draws_round_buttons_and_answer_tiles() {
     use exact_kernel::style::roles::role;
@@ -1075,28 +1075,36 @@ component App
     r.dispatch(bogota, exact_runner::Event::Press).unwrap();
     assert_eq!(r.slot("picked").and_then(|v| v.as_str()), Some("Bogota"));
     layout(&mut r);
-    // Told: green under a light scheme (dark ink), red under a dark one
-    // (white ink), the rest dimmed; none of them presses again.
+    // Told: the hue at 16% on a layer under the label, which keeps its own ink
+    // in either scheme (no one ink reads on every solid hue: black on the
+    // neutral look's dark-scheme green is 4.2:1, white on its red 2.6:1, and a
+    // theme moves any hue), an outline of the hue, and a tile drawn whole: it
+    // writes its own `opacity`, so no host dims it as a disabled control; the
+    // rest dim; none of them presses again.
     let k = r.kernel();
     let tile = |t: &str| k.node(at(k, t)).unwrap();
-    let told = [
-        (
-            "Quito",
-            "-exact-system-green",
-            Some(false),
-            "Quito, correct",
-        ),
-        ("Bogota", "-exact-system-red", Some(true), "Bogota, wrong"),
-        ("Lima", "-exact-tertiary-fill", None, "Lima"),
-    ];
-    for (t, fill, dark, name) in told {
+    for (t, hue, name) in [
+        ("Quito", "-exact-system-green", "Quito, correct"),
+        ("Bogota", "-exact-system-red", "Bogota, wrong"),
+    ] {
         let n = tile(t);
-        assert_eq!(n.style.background_color, Some(named(fill)), "{t}");
-        assert_eq!(n.color_scheme_dark(), dark, "{t}");
+        assert_eq!(n.color_scheme_dark(), None, "{t}: the ink follows the page's scheme");
+        assert_eq!(n.style.text_color, named("-exact-label"), "{t}");
         assert_eq!(n.props.str(PropId::AccessibilityLabel), Some(name), "{t}");
         assert_eq!(n.props.bool(PropId::Disabled), Some(true), "{t}");
+        assert_eq!(n.props.bool(PropId::DisabledStyled), Some(true), "{t}: drawn whole");
+        let layer = k.node(n.children()[0]).unwrap();
+        assert_eq!(layer.style.background_color, Some(named(hue)), "{t}");
+        assert!((layer.style.opacity - 0.16).abs() < 1e-3, "{t}: {}", layer.style.opacity);
+        assert!(
+            n.style.background_color.is_none_or(|c| c.resolve(false).a() == 0),
+            "{t}: the tile paints nothing of its own: the layer is the tint"
+        );
     }
-    assert_eq!(tile("Quito").style.text_color, named("-exact-label"));
+    let lima = tile("Lima");
+    assert_eq!(lima.style.background_color, Some(named("-exact-tertiary-fill")));
+    assert_eq!(lima.props.str(PropId::AccessibilityLabel), Some("Lima"));
+    assert_eq!(lima.props.bool(PropId::Disabled), Some(true));
     // A Windows contrast theme gives the label and every system hue one
     // colour: a told tile is the theme's highlight pair, its mark included.
     let mut preferences = r.viewport().preferences;
