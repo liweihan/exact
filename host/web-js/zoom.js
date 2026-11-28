@@ -190,7 +190,30 @@ function settle(e) {
     }
   }
   if (z !== e.$zoom) return void move(e, z, [e.clientWidth / 2, e.clientHeight / 2], false, true);
-  draw(e, e.$zoom);
+  // No zoom to place: the commit's own offsets, now that the layers are drawn for its child and port (a gesture's end takes them).
+  const drawn = draw(e, e.$zoom);
+  if (!drawn) e.$zoomOffsets = null;
+  else if (!held) land(e);
+}
+
+/** The offsets the commit wrote (rt.js `drain` holds a zoomable scroller's until its layers are drawn), each over the one the
+ * zoom's placement gave: a zoom and the offsets of where it looks land together, as the Apple hosts do (`settleZoom`: a
+ * batch's zoom, then its offsets). `to` is what the placement gave. */
+function authored(e, to) {
+  const held = e.$zoomOffsets;
+  e.$zoomOffsets = null;
+  return held ? [held.scrollLeft ?? to[0], held.scrollTop ?? to[1]] : to;
+}
+
+/** The commit's own offsets where no zoom moved, written as a scroller's are: the browser's `scroll` and `scrollend` speak for them. */
+function land(e) {
+  const held = e.$zoomOffsets;
+  e.$zoomOffsets = null;
+  for (const name in held)
+    if (e[name] !== held[name]) {
+      if (clock.agent && e.style.scrollBehavior === 'smooth') e.scrollTo({ [name === 'scrollTop' ? 'top' : 'left']: held[name], behavior: 'instant' });
+      else e[name] = held[name];
+    }
 }
 
 /** To zoom `z`, keeping the child's point under `focal` (in the port, from its top left) where it is. */
@@ -217,7 +240,8 @@ function move(e, z, focal, animate, end) {
   const drawn = draw(e, z);
   if (!drawn) return;
   const { m, p } = drawn;
-  offsetTo(e, [0, 1].map(i => m.lead[i] + p.shift[i] + m.frame[i] + u[i] * z - focal[i]), p.extent, m.port, at);
+  const to = [0, 1].map(i => m.lead[i] + p.shift[i] + m.frame[i] + u[i] * z - focal[i]);
+  offsetTo(e, end ? authored(e, to) : to, p.extent, m.port, at);
   report(e, end);
 }
 

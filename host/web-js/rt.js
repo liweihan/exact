@@ -657,8 +657,9 @@ function drain() {
       const at = o[name];
       if (e[name] !== at) globalThis.exact?.fragment?.cancel(false);
       if (e.$jump) e.$jump(name, at);
-      else if (e[name] !== at) {
+      else {
         if (
+          e[name] !== at &&
           Booting &&
           (at < 0 ||
             Math.min(at, name === 'scrollTop' ? e.scrollHeight - e.clientHeight : e.scrollWidth - e.clientWidth) !==
@@ -666,9 +667,15 @@ function drain() {
         )
           // only an offset that moves fires
           e.$bootScroll = e.$bootScrollEnd = true;
-        if (clock.agent && e.style.scrollBehavior === 'smooth')
-          e.scrollTo({ [name === 'scrollTop' ? 'top' : 'left']: at, behavior: 'instant' });
-        else e[name] = at;
+        // A zoomable scroller's offsets are measured in the layers its zoom places after this (zoom.js `settle`, in
+        // `After`): held until it has, so the zoom this commit asks and the child it grows are in the extent they land
+        // in. An offset the scroller already has is held too, as the zoom moves it off.
+        if (e.$zoomLayers) (e.$zoomOffsets ??= {})[name] = at;
+        else if (e[name] !== at) {
+          if (clock.agent && e.style.scrollBehavior === 'smooth')
+            e.scrollTo({ [name === 'scrollTop' ? 'top' : 'left']: at, behavior: 'instant' });
+          else e[name] = at;
+        }
       }
     }
   // Options compare as nodes and values: a branch that replaces them with equal values still resets the pick.
