@@ -179,6 +179,11 @@ export function observe(views, inactive = () => false) {
       const back = scroller.scrollTop, end = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
       if (!cover) { if (above ? back > 0.5 : end > 0.5) return true; continue; }
       const shown = scroller === page ? { top: 0, bottom: H } : scroller.getBoundingClientRect(), top = Math.max(0, shown.top), bottom = Math.min(H, shown.bottom);
+      // What the box itself clips, its middle past the box's edge, is not under the cover: the box is what hides it, and
+      // scrolling brings the middle to its edge (room back, or toward the end, of at least the way there). A web sheet's
+      // header is one grid over the whole sheet (title above the box, buttons at its foot, neither over the box), so
+      // its box as the cover spans the scroller's own and no clearing of that cover would ever hold.
+      if (scroller !== page && (my < top ? back > top - my + 0.5 : my > bottom && end > my - bottom + 0.5)) return true;
       if ((cover.top > top + 1 && end > my - cover.top + 0.5) || (cover.bottom < bottom - 1 && back > cover.bottom - my + 0.5)) return true;
     }
     return false;
