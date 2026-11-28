@@ -6,9 +6,26 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { PINNED_RUST } from './app.mjs';
-import { Cdp, agentPage, chromium, chromiumBuilds, launchFacts, launchEnvironment, parseFlags, launchLog, launchFailure, webPort, pollUntil } from './agent-launch.mjs';
+import { Cdp, STORE_PORTS, agentPage, chromium, chromiumBuilds, launchFacts, launchEnvironment, parseFlags, launchLog, launchFailure, webPort, pollUntil, webStore } from './agent-launch.mjs';
 import { PassThrough } from 'node:stream';
 import { placeReporter } from '../host/web/navigation/environment.js';
+
+// A named store's page port is held for the drive's whole run, and Linux lends every outgoing connection of the same run (Chrome's
+// keep-alive, a fixture's server, a Worker's to its database) a port of 32768–60999: a store whose port falls there fails its drive
+// with "its page's port N is in use" whenever one of them holds it, which verify's random store names met in two runs of two.
+test("a named store's page port is never one Linux lends an outgoing connection", () => {
+  const ports = new Set();
+  for (let i = 0; i < 4000; i++) ports.add(webStore({ id: 'com.x', dir: '/apps/x' }, `verify.r${i * 7919}-${i.toString(36)}.t${i % 6}`, {}, '/h', 'linux').port);
+  expect(Math.min(...ports)).toBeGreaterThanOrEqual(STORE_PORTS.from);
+  expect(Math.max(...ports)).toBeLessThan(32768);
+  // Spread over its window, not stacked on a few ports (the lowest and highest third each hold a share).
+  const span = STORE_PORTS.below - STORE_PORTS.from;
+  expect([...ports].filter((p) => p < STORE_PORTS.from + span / 3).length).toBeGreaterThan(1000);
+  expect([...ports].filter((p) => p >= STORE_PORTS.from + (2 * span) / 3).length).toBeGreaterThan(1000);
+  // And the same name is the same port, so a kept store keeps its origin.
+  const again = webStore({ id: 'com.x', dir: '/apps/x' }, 'pulse', {}, '/h', 'darwin').port;
+  expect(webStore({ id: 'com.x', dir: '/apps/x' }, 'pulse', { XDG_CACHE_HOME: '/c' }, '/h', 'linux').port).toBe(again);
+});
 
 // Every browser carrier opens the page with the same query (LLP 1146 D4): the drive's auth fixture among it.
 test('a web drive opens its page with the facts, its auth fixture, storage and hatches', () => {

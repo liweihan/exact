@@ -21,7 +21,7 @@ import { runInNewContext } from 'node:vm';
 import { captureAssets, applyStaticChange, applyStaticTreeChange, appManifestDigest, builtAppMatches, copyStaticTree, copyStaticTreeIfPresent, installStaticCandidate, listAssets, listPublicFiles, publicFileCards, readDevGeneration, retainDevGeneration, shaderInterfaceDigests, staticFile, readStaticFile, serveStatic, syncStaticTree, watchStaticTrees, webEnvelope, devGenerationDigest, assetCards } from '../host/web/serve.mjs';
 import { assertWebDistApp, jsonLines } from './agent.mjs';
 import { verifyBakeFiles, pendingBuildInputs } from './app.mjs';
-import { appDigest, driveStore, newerThan, notBuildInput, receiptChanges, webStore } from './agent-launch.mjs';
+import { appDigest, driveStore, newerThan, notBuildInput, receiptChanges, STORE_PORTS, webStore } from './agent-launch.mjs';
 import { storeBase, sweepTestStores } from './agent-test.mjs';
 import { copyAppleStaticTrees, rebuildArgs } from '../host/apple/build.mjs';
 import { developmentLaunchEnvironment, deviceLaunchArgs } from '../host/apple/devices.mjs';
@@ -846,7 +846,7 @@ for (const [name, html, files, expectCode, expect] of [
   // dash, weather, kanban: a web store is a kept Chrome profile and one origin, the same port each drive.
   const x={id:'com.x',dir:'/apps/x'},dx=appDigest('/apps/x');
   const a=webStore(x,'pulse',{},'/h','darwin'),b=webStore(x,'pulse',{XDG_CACHE_HOME:'/c'},'/h','linux'),c=webStore(x,'other',{},'/h','darwin');
-  result('a web drive\'s named store keeps its profile and port',a.profile===`/h/Library/Caches/exact/com.x/agent-web-${dx}/pulse`&&b.base===`/c/exact/com.x/agent-web-${dx}`&&a.port===b.port&&a.port>=20000&&a.port<48000&&c.port!==a.port&&/^[0-9a-f]{12}$/.test(dx),JSON.stringify([a,b,c]));
+  result('a web drive\'s named store keeps its profile and port',a.profile===`/h/Library/Caches/exact/com.x/agent-web-${dx}/pulse`&&b.base===`/c/exact/com.x/agent-web-${dx}`&&a.port===b.port&&a.port>=STORE_PORTS.from&&a.port<STORE_PORTS.below&&c.port!==a.port&&/^[0-9a-f]{12}$/.test(dx),JSON.stringify([a,b,c]));
   // review b5-c 3: the driver opens Chrome's store where runTests sweeps and removes it, under the drive's env.
   const d=driveStore(x,'pulse',{XDG_CACHE_HOME:'/iso',HOME:'/hh'},'linux'),e=driveStore(x,'pulse',{HOME:'/hh'},'darwin');
   result('a drive\'s env places its web store',d.base===`/iso/exact/com.x/agent-web-${dx}`&&e.profile===`/hh/Library/Caches/exact/com.x/agent-web-${dx}/pulse`,JSON.stringify([d,e]));

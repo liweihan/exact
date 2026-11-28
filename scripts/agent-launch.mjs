@@ -183,11 +183,16 @@ export const appDigest = dir => createHash('sha256').update(dir).digest('hex').s
 /** A host file as a development web build ships it for the app at `dir`, or its `variant` (LLP 1030.008 D9): its own
  * store, `DEVELOPMENT_STORE` (storage-environment.js, rt.js `Kept`). A release ships the file as written, null: the id alone. */
 export const developmentStore = (code, dir, variant) => code.replaceAll('const DEVELOPMENT_STORE = null;', `const DEVELOPMENT_STORE = ${JSON.stringify(appDigest(variant ? `${dir}#${variant}` : dir))};`);
+/** The ports a named store's page is served on: from 20000 up to, not including, 32768, where Linux's ephemeral range
+ * (`net.ipv4.ip_local_port_range`, 32768–60999 by default) begins and Windows' and macOS's (49152–65535) lie above. A
+ * port inside that range is one any outgoing connection of the same run (Chrome's keep-alive, a fixture's server, a
+ * Worker's to its database) can hold when the drive asks for it, and then the drive ends "its page's port N is in use". */
+export const STORE_PORTS = { from: 20000, below: 32768 };
 export function webStore({ id, dir }, storage, env = process.env, home = homedir(), platform = process.platform) {
   if (!id || !dir) throw new Error('webStore: an app\'s id and directory name its store');
   const cache = platform === 'darwin' ? resolve(home, 'Library/Caches') : env.XDG_CACHE_HOME?.startsWith('/') ? env.XDG_CACHE_HOME : resolve(home, '.cache');
   const digest = appDigest(dir), base = resolve(cache, 'exact', id, `agent-web-${digest}`);
-  return { base, profile: resolve(base, storage), port: 20000 + createHash('sha256').update(`${id}/${digest}/${storage}`).digest().readUInt32BE(0) % 28000 };
+  return { base, profile: resolve(base, storage), port: STORE_PORTS.from + createHash('sha256').update(`${id}/${digest}/${storage}`).digest().readUInt32BE(0) % (STORE_PORTS.below - STORE_PORTS.from) };
 }
 
 /** Chrome's flags for conformance's network (host/web-js/conformance/net.mjs), when
