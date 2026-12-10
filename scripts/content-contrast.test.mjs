@@ -3,9 +3,11 @@
 // here as a theme) and a house theme that moves a hue (a red of `oklch(0.72 0.13 25)` in dark, and a green dark enough
 // that black fails on it). An ink picked by the hue's name was wrong on one palette or another: white is 3.5:1 on the
 // system blue in Apple's palette and 2.6:1 under the house red in dark, black 4.2:1 on the neutral look's green in
-// dark; at upstream a16980a1 this test found 20 such pairs. verify's contrast check reads every screen it reaches in
-// both schemes; it must find nothing on a badge. `bun test ./scripts/content-contrast.test.mjs` builds and drives three
-// apps in Chrome (about a minute).
+// dark; at upstream a16980a1 this test found 20 such pairs. A tint lets the surface under it through, so each badge is
+// drawn on a grouped list's card and on every background role of the scheme: a hue at 50% over the surface read on the
+// page and failed on Apple's dark #1c1c1e and #2c2c2e (the system yellow 4.2:1 and 3.8:1 under white, 12 pairs at
+// 8f7d3e01). verify's contrast check reads every screen it reaches in both schemes; it must find nothing on a badge.
+// `bun test ./scripts/content-contrast.test.mjs` builds and drives three apps in Chrome (about a minute).
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -19,6 +21,15 @@ const { colors } = JSON.parse(readFileSync(new URL('../kernel/tables/schema.json
 // Every system hue the kernel names, with its pair in the neutral look's columns.
 const HUES = colors.filter(([name]) => name.startsWith('system-')).map(([name, , , , , , light, dark]) => ({ name, neutral: `light-dark(${light}, ${dark})` }));
 
+// The surfaces a badge sits on: a grouped list's card, and every background role of the scheme (a tint lets the
+// surface under it through, and in the dark scheme they run from #000000 to #2c2c2e in Apple's palette), each badge
+// named by its surface and its hue.
+const SURFACES = { background: 'bg', 'secondary-background': 'bg2', 'tertiary-background': 'bg3', 'grouped-background': 'gbg', 'secondary-grouped-background': 'gbg2', 'tertiary-grouped-background': 'gbg3' };
+const badges = (on, indent) => [
+  `Badge(label="${on} Locked", tint=none)`,
+  `Badge(label="${on} New", tint=some("AccentColor"))`,
+  ...HUES.map(({ name }) => `Badge(label="${on} ${name.slice(7)}", tint=some("-exact-${name}"))`),
+].map(line => `${' '.repeat(indent)}${line}`).join('\n');
 const view = `use Badge from "exact:content"
 
 routes nav
@@ -28,13 +39,20 @@ component Hues
   view
     main testId="root" navigationKey=\`\${top(nav).id}\` width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=\`\${e.id}\` navigationScroll="content" position="absolute" inset=0 display="flex" flex-direction="column"
-          scroll id="content" flex=1 min-height=0 padding=12
-            column gap=10
-              row flex-wrap="wrap" gap=4 testId="badges"
-                Badge(label="Locked", tint=none)
-                Badge(label="New", tint=some("AccentColor"))
-${HUES.map(({ name }) => `                Badge(label="${name.slice(7)}", tint=some("-exact-${name}"))`).join('\n')}
+        column navigationKey=\`\${e.id}\` navigationScroll="badges" position="absolute" inset=0 display="flex" flex-direction="column"
+          list id="badges" appearance="auto" listStyle="inset-grouped" flex="1 1 12rem" min-height=0 testId="badges"
+            section
+              header
+                text "On a card"
+              row testId="card"
+                row flex=1 min-width=0 flex-wrap="wrap" gap=4
+${badges('card', 18)}
+            section
+              header
+                text "On each background"
+              row testId="surfaces"
+                column flex=1 min-width=0 gap=4
+${Object.entries(SURFACES).map(([role, on]) => `                  row flex-wrap="wrap" gap=4 padding=8 background-color="-exact-${role}"\n${badges(on, 20)}`).join('\n')}
 `;
 const THEMES = {
   apple: null,

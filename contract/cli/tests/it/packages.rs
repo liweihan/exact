@@ -1330,12 +1330,23 @@ component App
             "{word:?}: {}",
             tint.style.opacity
         );
-        assert!(
-            c.style
-                .background_color
-                .is_none_or(|c| c.resolve(false).a() == 0),
-            "{word:?}: the capsule paints nothing of its own: the layer is the tint"
-        );
+        // A hue's tint lies on the scheme's background, so a card or a sheet under the badge
+        // (Apple's dark #1c1c1e and #2c2c2e) does not move it: on them the system yellow at 50%
+        // over the surface is 4.2:1 and 3.8:1 under white. The accent's 16% reads on any surface.
+        if role == "AccentColor" {
+            assert!(
+                c.style
+                    .background_color
+                    .is_none_or(|c| c.resolve(false).a() == 0),
+                "{word:?}: the accent's capsule paints nothing of its own: the layer is the tint"
+            );
+        } else {
+            assert_eq!(
+                c.style.background_color,
+                Some(named("-exact-background")),
+                "{word:?}: a hue's capsule lays the scheme's background under its tint"
+            );
+        }
     }
 }
 
