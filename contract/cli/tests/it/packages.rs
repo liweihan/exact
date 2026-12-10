@@ -1309,9 +1309,9 @@ component App
     }
     // LLP 1116.007 D3.10: a colour role is a tint, not a fill under one ink (white is 3.5:1
     // on the system blue in Apple's palette and 2.4:1 on it in the neutral look's dark, black
-    // 4.2:1 on the neutral look's green there, and a theme moves any hue): the role at 16% on
-    // a layer under the label, which keeps its own ink in the page's scheme, so it reads on
-    // every role.
+    // 4.2:1 on the neutral look's green there, and a theme moves any hue): the role on a layer
+    // under the label, which keeps its own ink in the page's scheme, so it reads on every role:
+    // a hue at 50%, so the state keeps its colour in either scheme, the accent at 16%.
     for ((c, t), role) in row.iter().zip([
         "-exact-system-orange",
         "AccentColor",
@@ -1324,8 +1324,9 @@ component App
         assert_eq!(t.style.text_color, named("-exact-label"), "{word:?}");
         let tint = k.node(c.children()[0]).unwrap();
         assert_eq!(tint.style.background_color, Some(named(role)), "{word:?}");
+        let strength = if role == "AccentColor" { 0.16 } else { 0.5 };
         assert!(
-            (tint.style.opacity - 0.16).abs() < 1e-3,
+            (tint.style.opacity - strength).abs() < 1e-3,
             "{word:?}: {}",
             tint.style.opacity
         );
