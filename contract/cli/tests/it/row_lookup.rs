@@ -127,21 +127,25 @@ fn a_key_that_reads_the_position_is_named_and_one_that_shadows_it_is_not() {
     );
 }
 
+/// How many `lower-key-position` warnings `view` draws, with a `moving` style
+/// beside it that a row may take as its class.
+fn position_keys(view: &str) -> usize {
+    let src = format!("style moving\n  transition=\"opacity 0.2s\"\n{}", app(view));
+    let (result, warnings) = contract::compile_warned(&src);
+    assert!(result.is_ok(), "a warning never fails a build: {result:?}");
+    warnings
+        .iter()
+        .filter(|w| w.id == "lower-key-position")
+        .count()
+}
+
 /// A row of text, images and boxes keeps nothing of its own, so its position
 /// may be its items' only identity (a waveform's bars over repeated values).
 /// Motion, a scroll offset, a Tab stop or a handler, written on the element
 /// or through its class, is something to follow.
 #[test]
 fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
-    let keyed = |view: &str| -> usize {
-        let src = format!("style moving\n  transition=\"opacity 0.2s\"\n{}", app(view));
-        let (result, warnings) = contract::compile_warned(&src);
-        assert!(result.is_ok(), "a warning never fails a build: {result:?}");
-        warnings
-            .iter()
-            .filter(|w| w.id == "lower-key-position")
-            .count()
-    };
+    let keyed = position_keys;
     assert_eq!(keyed("for p, i in posts key=i\n  row\n    text p.id"), 0);
     assert_eq!(
         keyed("for c, i in categories key=i\n  view height=8 width=2"),
@@ -165,6 +169,38 @@ fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
     );
     assert_eq!(
         keyed("for p, i in posts key=i\n  row -exact-layout-transition=\"-exact-spring(240, 26, 1)\"\n    text p.id"),
+        1
+    );
+}
+
+/// `overflow-wrap` says where a word may break: it keeps no offset, so a loop
+/// of words that wrap holds nothing and its position may be their identity
+/// (the repeated strings of a chat's parts, which a text cannot replace as a
+/// key without making duplicates). Only the rows that scroll, or a field, are
+/// something to follow.
+#[test]
+fn a_loop_of_wrapping_text_holds_nothing_but_one_that_scrolls_or_has_a_field_does() {
+    assert_eq!(
+        position_keys("for t, i in categories key=i\n  text t overflow-wrap=\"break-word\""),
+        0
+    );
+    for scrolling in [
+        "overflow=\"auto\"",
+        "overflow-x=\"auto\"",
+        "overflow-y=\"scroll\"",
+    ] {
+        assert_eq!(
+            position_keys(&format!(
+                "for t, i in categories key=i\n  text t overflow-wrap=\"break-word\" {scrolling}"
+            )),
+            1,
+            "{scrolling}"
+        );
+    }
+    assert_eq!(
+        position_keys(
+            "for p, i in posts key=i\n  column overflow-wrap=\"break-word\"\n    input value=p.id aria-label=\"Post\""
+        ),
         1
     );
 }

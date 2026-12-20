@@ -241,7 +241,8 @@ const PLAIN: &[&str] = &[
 /// An attribute that gives its element something to keep: a handler, a
 /// Tab stop, editing, motion (CSS's, and Exact's `-exact-` motion rows such
 /// as `-exact-layout-transition` and `-exact-symbol-effect`), a scroll
-/// offset.
+/// offset. Only the `overflow` rows that scroll keep one: `overflow-wrap`
+/// says where a word may break, so a row of words that wrap holds nothing.
 fn holding_attr(name: &str) -> bool {
     let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
     let name = name.strip_prefix("-exact-").unwrap_or(name);
@@ -253,7 +254,7 @@ fn holding_attr(name: &str) -> bool {
         || name.contains("transition")
         || name.contains("animation")
         || name.ends_with("effect")
-        || name.starts_with("overflow")
+        || matches!(name, "overflow" | "overflow-x" | "overflow-y")
         || name.starts_with("scroll-snap")
 }
 
