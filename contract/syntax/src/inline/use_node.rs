@@ -396,6 +396,7 @@ fn prepare_use(node: &Node, subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> O
                 name: names[&r.name].clone(),
                 args: r.args.iter().map(|a| subst_expr(a, &mut child)).collect(),
                 gate: r.gate.as_ref().map(|g| subst_expr(g, &mut child)),
+                prefetch: r.prefetch.as_ref().map(|g| subst_expr(g, &mut child)),
                 ..(*r).clone()
             },
             owner,

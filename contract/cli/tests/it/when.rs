@@ -28,8 +28,11 @@ impl DataSource for Search {
         _: &mut Store,
         _: &str,
         args: &[Value],
-        _: Outcome,
+        outcome: Outcome,
     ) -> Result<Answer, DataError> {
+        if let Outcome::Failed { message, .. } = outcome {
+            return Err(DataError::Unavailable(message));
+        }
         Ok(Answer::Now(Value::str(&format!(
             "for {}",
             args[0].as_str().unwrap_or("")
@@ -56,8 +59,12 @@ const SRC: &str = "component App
 ";
 
 fn boot() -> Runner<Search> {
+    boot_source(SRC)
+}
+
+fn boot_source(src: &str) -> Runner<Search> {
     Runner::boot(
-        contract::compile(SRC).unwrap(),
+        contract::compile(src).unwrap(),
         Search::default(),
         Kernel::with_monospace(),
         Default::default(),
@@ -251,4 +258,63 @@ fn a_store_write_settles_while_a_store_reader_sleeps() {
     r.act("hide", vec![]).unwrap();
     r.store_changed(peer("bad")).unwrap();
     assert!(r.act("show", vec![]).is_err());
+}
+
+#[test]
+fn prefetch_answers_once_per_call_then_sleeps_until_shown() {
+    let src = SRC.replace("when open", r#"when open prefetch query != """#);
+    let mut r = boot_source(&src);
+    assert!(flag(&r, "busy"));
+    land(&mut r);
+    assert_eq!(r.resource("results"), Some(&Value::str("for a")));
+    assert!(!flag(&r, "shown"));
+    r.act("again", vec![]).unwrap();
+    assert_eq!(r.data_ref().asks, 1);
+    r.act("search", vec![Value::str("")]).unwrap();
+    assert_eq!(r.data_ref().asks, 1);
+    r.act("search", vec![Value::str("b")]).unwrap();
+    let old = r.take_requests();
+    assert_eq!(old.len(), 1);
+    r.act("search", vec![Value::str("c")]).unwrap();
+    let _ = r.fulfill(old[0].ticket, ok());
+    assert_eq!(r.resource("results"), Some(&Value::str("for a")));
+    land(&mut r);
+    assert_eq!(r.resource("results"), Some(&Value::str("for c")));
+    r.act("again", vec![]).unwrap();
+    assert_eq!(r.data_ref().asks, 3);
+    r.act("show", vec![]).unwrap();
+    land(&mut r);
+    assert!(flag(&r, "shown"));
+    r.act("hide", vec![]).unwrap();
+    r.act("again", vec![]).unwrap();
+    assert_eq!(r.data_ref().asks, 4);
+}
+
+#[test]
+fn prefetch_requires_a_boolean() {
+    let error =
+        contract::compile(&SRC.replace("when open", "when open prefetch query")).unwrap_err();
+    assert_eq!(error.id, "type-prefetch-not-bool");
+}
+
+#[test]
+fn refusal_does_not_count_as_an_answer_and_context_is_not_identity() {
+    let src = SRC.replace("when open", "with open when false prefetch true");
+    let mut r = boot_source(&src);
+    let out = r.take_requests();
+    assert_eq!(out.len(), 1);
+    r.fulfill(
+        out[0].ticket,
+        Outcome::Failed {
+            kind: exact_runner::FailureKind::Refused,
+            message: "refused".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(r.data_ref().asks, 1);
+    r.act("again", vec![]).unwrap();
+    land(&mut r);
+    assert_eq!(r.resource("results"), Some(&Value::str("for a")));
+    r.act("show", vec![]).unwrap();
+    assert_eq!(r.data_ref().asks, 2);
 }

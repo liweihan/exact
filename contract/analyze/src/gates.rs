@@ -179,7 +179,7 @@ fn change_cycles(c: &Component) -> Vec<AnalyzeError> {
                     for e in &r.args {
                         inputs(e, &names, &mut read, &bound);
                     }
-                    if let Some(e) = &r.gate {
+                    for e in r.gate.iter().chain(&r.prefetch) {
                         inputs(e, &names, &mut read, &[]);
                     }
                     if let Some(each) = &r.each {

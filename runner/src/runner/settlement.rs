@@ -557,60 +557,135 @@ impl<D: DataSource> Runner<D> {
                     // A launch instance's request takes the bake's answer as
                     // the root's does at boot; a later instance's asks (D8).
                     let launch = self.owned_row(i).map_or(boot, |o| o.launch);
-                    let open = match row.gate.iter().next() {
-                        _ if want.is_some() => want.as_ref().is_some_and(|w| w.open),
-                        None => true,
-                        Some(gate) => {
-                            let code = self.plan.arg(gate).expr;
-                            let result = {
-                                let env = Env {
-                                    plan: &self.plan,
-                                    strings: &self.strings,
-                                    router: self.router.as_deref(),
-                                    lists: self.links.lists,
-                                    format: self.links.format,
-                                    geometry: None,
-                                    slots: &self.slots,
-                                    derives: &derives,
-                                    resources: (&resources).into(),
-                                    params: &[],
-                                    frames: &[],
-                                    now_ms: self.now_ms,
-                                    pending_resources: (&pending_res).into(),
-                                    current_resources: (&current_res).into(),
-                                    failed_resources: crate::vm::Column::rows(
-                                        &self.resources,
-                                        |row| &row.failed_args,
-                                    ),
-                                    failed_why: crate::vm::Column::rows(&self.resources, |row| {
-                                        &row.failed_why
-                                    }),
-                                    pending_mutations: &self.pending_mut,
-                                    failed_mutations: &self.failed_mut,
-                                    store_dependent_derives: &derive_store_dependent,
-                                    store_dependent_resources: crate::vm::Column::rows(
-                                        &self.resources,
-                                        |row| &row.store_reader,
-                                    ),
-                                };
-                                vm::eval(self.plan.code(code), &env, &[])
-                            };
-                            match result {
-                                Ok(o) => o.value == Value::Bool(true),
-                                Err(Trap::Pending { .. }) => {
-                                    all = false;
-                                    continue;
-                                }
-                                Err(t) => {
-                                    return Err(RunnerError::from(t).evaluated(|| {
-                                        let name = self.plan.str(self.resource_row(i).name);
-                                        format!("resource {name:?} gate")
-                                    }))
-                                }
+                    let evaluate = |code| {
+                        let env = Env {
+                            plan: &self.plan,
+                            strings: &self.strings,
+                            router: self.router.as_deref(),
+                            lists: self.links.lists,
+                            format: self.links.format,
+                            geometry: None,
+                            slots: &self.slots,
+                            derives: &derives,
+                            resources: (&resources).into(),
+                            params: self.member_params(i),
+                            frames: &[],
+                            now_ms: self.now_ms,
+                            pending_resources: (&pending_res).into(),
+                            current_resources: (&current_res).into(),
+                            failed_resources: crate::vm::Column::rows(&self.resources, |row| {
+                                &row.failed_args
+                            }),
+                            failed_why: crate::vm::Column::rows(&self.resources, |row| {
+                                &row.failed_why
+                            }),
+                            pending_mutations: &self.pending_mut,
+                            failed_mutations: &self.failed_mut,
+                            store_dependent_derives: &derive_store_dependent,
+                            store_dependent_resources: crate::vm::Column::rows(
+                                &self.resources,
+                                |row| &row.store_reader,
+                            ),
+                        };
+                        vm::eval(self.plan.code(code), &env, &[])
+                    };
+                    let predicate = |index, default| {
+                        let Some(gate) = row.gate.iter().nth(index) else {
+                            return Ok(default);
+                        };
+                        evaluate(self.plan.arg(gate).expr).map(|o| o.value == Value::Bool(true))
+                    };
+                    let (open, prefetch) = if let Some(w) = &want {
+                        (w.open, w.prefetch)
+                    } else {
+                        match predicate(0, true).and_then(|open| {
+                            if open {
+                                Ok((true, false))
+                            } else {
+                                predicate(1, false).map(|p| (false, p))
+                            }
+                        }) {
+                            Ok(pair) => pair,
+                            Err(Trap::Pending { .. }) => {
+                                all = false;
+                                continue;
+                            }
+                            Err(t) => {
+                                return Err(RunnerError::from(t).evaluated(|| {
+                                    format!("resource {:?} gate", self.plan.str(row.name))
+                                }))
                             }
                         }
                     };
-                    if !open {
+                    let waking = states[i].as_ref().is_some_and(|s| s.asleep);
+                    let mut args = Vec::with_capacity(row.args.len as usize);
+                    let mut pending = false;
+                    let mut store_dependent = false;
+                    let now = Progress {
+                        derives: &derives,
+                        derive_changed: &derive_changed,
+                        resources: &settled_res,
+                        resource_changed: &resource_changed,
+                        pending_res: &pending_res,
+                        current_res: &current_res,
+                    };
+                    let kept_args = self
+                        .settled
+                        .as_ref()
+                        .filter(|_| self.member(i).is_none() && want.is_none() && !waking)
+                        .filter(|_| self.unchanged(&self.sites.deps().resource_args[i], &now))
+                        .map(|s| s.resource_args[i].clone())
+                        // A `late` row the last settlement left alone, before
+                        // its slots existed, kept no arguments to reuse.
+                        .filter(|a| a.len() == row.args.len as usize);
+                    let evaluated = (open || prefetch) && kept_args.is_none() && want.is_none();
+                    for (k, a) in row.args.iter().filter(|_| evaluated).enumerate() {
+                        let code = self.plan.arg(a).expr;
+                        let result = evaluate(code);
+                        match result {
+                            Ok(o) => {
+                                store_dependent |= o.store_dependent;
+                                args.push(o.value);
+                            }
+                            Err(Trap::Pending { .. }) => {
+                                pending = true;
+                                break;
+                            }
+                            Err(t) => {
+                                return Err(RunnerError::from(t).evaluated(|| {
+                                    format!(
+                                        "resource {:?} argument {}",
+                                        self.plan.str(row.name),
+                                        k + 1
+                                    )
+                                }))
+                            }
+                        }
+                    }
+                    if pending {
+                        all = false;
+                        continue;
+                    }
+                    // @ref LLP 1048.003 D6 — a placeholder row settles first,
+                    // so a source that answers later has something to show.
+                    if (open || prefetch)
+                        && row.placeholder.is_some_and(|p| !settled_res[p.0 as usize])
+                    {
+                        all = false;
+                        continue;
+                    }
+                    if let Some(kept) = kept_args {
+                        args = kept;
+                    }
+                    if let Some(want) = want {
+                        args = want.args;
+                    }
+                    if !open
+                        && (!prefetch
+                            || states[i]
+                                .as_ref()
+                                .is_some_and(|s| self.matches_answer(i, s, &args)))
+                    {
                         // Idle: a request in flight is let go when this
                         // settlement stands, except an upload's, which goes on;
                         // the value stays and stops being an answer. A refresh
@@ -671,102 +746,8 @@ impl<D: DataSource> Runner<D> {
                         progress = true;
                         continue;
                     }
-                    // Waking asks again, forced: no request is kept across
-                    // idleness (LLP 1161.002 D3).
-                    let waking = states[i].as_ref().is_some_and(|s| s.asleep);
                     if waking && !force.contains(&i) {
                         force.push(i);
-                    }
-                    let mut args = Vec::with_capacity(row.args.len as usize);
-                    let mut pending = false;
-                    let mut store_dependent = false;
-                    let now = Progress {
-                        derives: &derives,
-                        derive_changed: &derive_changed,
-                        resources: &settled_res,
-                        resource_changed: &resource_changed,
-                        pending_res: &pending_res,
-                        current_res: &current_res,
-                    };
-                    let kept_args = self
-                        .settled
-                        .as_ref()
-                        .filter(|_| self.member(i).is_none() && want.is_none() && !waking)
-                        .filter(|_| self.unchanged(&self.sites.deps().resource_args[i], &now))
-                        .map(|s| s.resource_args[i].clone())
-                        // A `late` row the last settlement left alone, before
-                        // its slots existed, kept no arguments to reuse.
-                        .filter(|a| a.len() == row.args.len as usize);
-                    let evaluated = kept_args.is_none() && want.is_none();
-                    for (k, a) in row.args.iter().filter(|_| evaluated).enumerate() {
-                        let code = self.plan.arg(a).expr;
-                        let result = {
-                            let env = Env {
-                                plan: &self.plan,
-                                strings: &self.strings,
-                                router: self.router.as_deref(),
-                                lists: self.links.lists,
-                                format: self.links.format,
-                                geometry: None,
-                                slots: &self.slots,
-                                derives: &derives,
-                                resources: (&resources).into(),
-                                params: self.member_params(i),
-                                frames: &[],
-                                now_ms: self.now_ms,
-                                pending_resources: (&pending_res).into(),
-                                current_resources: (&current_res).into(),
-                                failed_resources: crate::vm::Column::rows(&self.resources, |row| {
-                                    &row.failed_args
-                                }),
-                                failed_why: crate::vm::Column::rows(&self.resources, |row| {
-                                    &row.failed_why
-                                }),
-                                pending_mutations: &self.pending_mut,
-                                failed_mutations: &self.failed_mut,
-                                store_dependent_derives: &derive_store_dependent,
-                                store_dependent_resources: crate::vm::Column::rows(
-                                    &self.resources,
-                                    |row| &row.store_reader,
-                                ),
-                            };
-                            vm::eval(self.plan.code(code), &env, &[])
-                        };
-                        match result {
-                            Ok(o) => {
-                                store_dependent |= o.store_dependent;
-                                args.push(o.value);
-                            }
-                            Err(Trap::Pending { .. }) => {
-                                pending = true;
-                                break;
-                            }
-                            Err(t) => {
-                                return Err(RunnerError::from(t).evaluated(|| {
-                                    format!(
-                                        "resource {:?} argument {}",
-                                        self.plan.str(row.name),
-                                        k + 1
-                                    )
-                                }))
-                            }
-                        }
-                    }
-                    if pending {
-                        all = false;
-                        continue;
-                    }
-                    // @ref LLP 1048.003 D6 — a placeholder row settles first,
-                    // so a source that answers later has something to show.
-                    if row.placeholder.is_some_and(|p| !settled_res[p.0 as usize]) {
-                        all = false;
-                        continue;
-                    }
-                    if let Some(kept) = kept_args {
-                        args = kept;
-                    }
-                    if let Some(want) = want {
-                        args = want.args;
                     }
                     resource_args[i] = args.clone();
                     // @ref LLP 1048.000 D6 — give an element that a boot from
@@ -1327,6 +1308,12 @@ impl<D: DataSource> Runner<D> {
                         asleep: false,
                         slept,
                     });
+                    // A synchronous first answer closes the gate in this pass.
+                    if prefetch && self.is_current(i, states[i].as_ref(), &resource_args[i]) {
+                        let state = states[i].as_mut().unwrap();
+                        state.asleep = true;
+                        state.slept = true;
+                    }
                     self.inspected_success(i, generation);
                     settled_res[i] = true;
                     current_res[i] = self.is_current(i, states[i].as_ref(), &resource_args[i]);

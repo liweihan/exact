@@ -604,6 +604,20 @@ arguments it had, and is current once that answer lands. A resource idle at boot
 shows its placeholder. A resource over a list takes no `when`
 (`syntax-resource-for-when`).
 
+Add `prefetch eligible` after `when visible` to ask once even while hidden:
+```contract
+resource items = listItems(productId) when eligible and visible prefetch eligible as shape Item[] else empty()
+```
+Here `eligible` can be a derive such as `signedIn and productId != ""`.
+The two conditions are independent booleans. While `when` is false and
+`prefetch` is true, the resource stays active until its displayed answer
+matches the call arguments (`with` excluded). A placeholder or a failed
+first request leaves it active for a retry by `refresh`. A matching answer
+puts it to sleep, so refresh asks nothing and `current` is false. Changing
+the call arguments can start another prefetch. Opening the gate asks
+again while keeping the value on screen. Neither condition needs to read
+the resource itself. Lean export does not support `prefetch`.
+
 A resource over a list, `resource r = source(x) for x in list as shape S`,
 asks its source once for each element (LLP 1017.000 P4c, amended
 2026-11-04). Each request is keyed as a `for` row is: by `key=`, or, without

@@ -562,6 +562,7 @@ pub(super) fn compile_file(
             transient: false,
             keep: false,
             gate: None,
+            prefetch: None,
             span: at,
         });
         wrapper.provides.push(Binding {

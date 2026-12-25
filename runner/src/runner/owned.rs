@@ -48,6 +48,7 @@ pub(super) struct OwnedRow {
 pub(super) struct Want {
     /// Its `when` holds (true when it has none).
     pub(super) open: bool,
+    pub(super) prefetch: bool,
     /// Its arguments.
     pub(super) args: Vec<Value>,
 }
@@ -175,6 +176,7 @@ impl<D: DataSource> Runner<D> {
                         }
                         // NaN arguments are unchanged, as a root resource's are.
                         let same = o.want.open == want.open
+                            && o.want.prefetch == want.prefetch
                             && crate::compare::unchanged_arguments(&o.want.args, &want.args);
                         if !same {
                             o.want = want;
@@ -214,16 +216,20 @@ impl<D: DataSource> Runner<D> {
     fn owned_want(&self, site: usize, frames: &[Frame]) -> Result<Want, RunnerError> {
         let row = &self.plan.resources[site];
         let name = || self.plan.str(row.name).to_string();
-        let open = match row.gate.iter().next() {
-            None => true,
-            Some(gate) => {
-                let code = self.plan.arg(gate).expr;
-                let value = self
-                    .eval(code, &[], frames)
-                    .map_err(|e| e.evaluated(|| format!("resource {:?} gate", name())))?;
-                value == Value::Bool(true)
-            }
+        let predicate = |index, default| -> Result<bool, RunnerError> {
+            Ok(match row.gate.iter().nth(index) {
+                None => default,
+                Some(gate) => {
+                    let code = self.plan.arg(gate).expr;
+                    let value = self
+                        .eval(code, &[], frames)
+                        .map_err(|e| e.evaluated(|| format!("resource {:?} gate", name())))?;
+                    value == Value::Bool(true)
+                }
+            })
         };
+        let open = predicate(0, true)?;
+        let prefetch = !open && predicate(1, false)?;
         let mut args = Vec::with_capacity(row.args.len as usize);
         for (k, a) in row.args.iter().enumerate() {
             let code = self.plan.arg(a).expr;
@@ -232,7 +238,11 @@ impl<D: DataSource> Runner<D> {
                 .map_err(|e| e.evaluated(|| format!("resource {:?} argument {}", name(), k + 1)))?;
             args.push(value);
         }
-        Ok(Want { open, args })
+        Ok(Want {
+            open,
+            prefetch,
+            args,
+        })
     }
 
     /// A row for `owner`'s request for resource `site`: a destroyed

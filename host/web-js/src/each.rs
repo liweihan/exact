@@ -80,7 +80,7 @@ pub(super) fn arguments(
     if r.context > 0 {
         props.push(format!("context:{}", r.context));
     }
-    if let Some(gate) = r.gate.iter().next() {
+    for (field, gate) in ["gate", "prefetch"].into_iter().zip(r.gate.iter()) {
         let g = code::expression(
             plan,
             plan.code(plan.arg(gate).expr),
@@ -88,7 +88,7 @@ pub(super) fn arguments(
             uses,
         )
         .map_err(|e| format!("resource {}: {e}", plan.str(r.name)))?;
-        props.push(format!("gate:()=>{g}"));
+        props.push(format!("{field}:()=>{g}"));
     }
     Ok(match props.is_empty() {
         true => format!("()=>[{}]", args.join(",")),

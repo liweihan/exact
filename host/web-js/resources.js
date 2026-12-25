@@ -333,14 +333,18 @@ export function res(
       (() => {
         ver();
         // `when` (LLP 1161.002): closed, nothing is asked; waking asks again, forced
-        if (args.gate && !args.gate()) return asleep();
+        const closed = args.gate && !args.gate();
+        if (closed && !args.prefetch?.()) return asleep();
+        const a = args();
+        // An answer kept across idleness still satisfies this call's prefetch.
+        if (closed && !r.placeholder && r.settled !== undefined && equal(id(r.settled), id(a))) return asleep();
         if (r.asleep) {
           r.asleep = false;
           r.forced = true;
         }
         // `asked`: the overlay's arguments while a placeholder stands; a refused commit put `failed` back, and `fail`
         // follows it there too
-        const a = (r.asked = args());
+        r.asked = a;
         if (Restoring) return (flag(fail, failure()), r.value);
         // `reconciling`: asked after a write ended, a refusal fails it (overlay.js); `mk`: an upload asked at these
         // arguments, not asked again (LLP 1016.000 D10), and none at non-finite ones (settlement.rs `valid_args`)
@@ -416,7 +420,7 @@ export function res(
             r.ticket = null;
           }
           if (!r.ticket) flag(pend, false);
-          return r.value;
+          return closed ? asleep() : r.value;
         }
         // a Rust request, or an upload (LLP 1016.000 D10)
         if (

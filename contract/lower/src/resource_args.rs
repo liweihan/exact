@@ -163,7 +163,12 @@ impl Lowerer<'_> {
             // @ref LLP 1161.002 D1 — read in the root's scope, as the arguments are.
             if let Some(gate) = &r.gate {
                 let code = self.expr_code(gate, &inner, 0)?;
-                self.b.set_resource_gate(self.resources[i], code);
+                let prefetch = r
+                    .prefetch
+                    .as_ref()
+                    .map(|e| self.expr_code(e, &inner, 0))
+                    .transpose()?;
+                self.b.set_resource_gates(self.resources[i], code, prefetch);
             }
             // @ref LLP 1027.005 D6 — declare first, install the full argument
             // list, then count its context tail. No `with` keeps the default 0.

@@ -1209,7 +1209,15 @@ impl PlanBuilder {
 
     /// A resource's `when` (LLP 1161.002 D1): the condition under which it is asked.
     pub fn set_resource_gate(&mut self, id: ResourcesId, gate: Code) {
-        let range = self.args(&[gate]);
+        self.set_resource_gates(id, gate, None);
+    }
+
+    /// The second predicate permits an ask only until the call has an answer.
+    pub fn set_resource_gates(&mut self, id: ResourcesId, gate: Code, prefetch: Option<Code>) {
+        let range = match prefetch {
+            Some(p) => self.args(&[gate, p]),
+            None => self.args(&[gate]),
+        };
         self.plan.resources[id.0 as usize].gate = range;
     }
 

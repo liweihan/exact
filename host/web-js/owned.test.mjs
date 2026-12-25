@@ -331,3 +331,42 @@ test("a rendered page's instances answer the boot's first frame", () => fixture(
   await land();
   expect(await text('works')).toBe('fantasy');
 }, { path: '/discover', render: true, hold: false }), 180_000);
+
+test('prefetch asks a hidden list once per product and ignores refresh after its answer', () => fixture(`component App
+  state product = "a"
+  state shown = false
+  state signedIn = true
+  resource works = subjectWorks(product) when signedIn and shown prefetch signedIn and product != "" as shape Subject else empty()
+  action reload
+    refresh works
+  action change
+    product = "b"
+  action show
+    shown = true
+  view
+    column
+      text works.works.join(",") testId="works"
+      button press=reload testId="reload"
+        text "Reload"
+      button press=change testId="change"
+        text "Change"
+      button press=show testId="show"
+        text "Show"
+
+shape Subject
+  ok: bool
+  works: string[]
+`, async ({ browser, asks, text, land }) => {
+  expect(await land()).toBe(1);
+  expect(await text('works')).toBe('a');
+  await browser.tap('reload');
+  expect(await asks()).toEqual(['subjectWorks(a)']);
+  await browser.tap('change');
+  expect(await land()).toBe(1);
+  expect(await text('works')).toBe('b');
+  await browser.tap('reload');
+  expect(await asks()).toEqual(['subjectWorks(a)', 'subjectWorks(b)']);
+  await browser.tap('show');
+  expect(await text('works')).toBe('b');
+  expect(await land()).toBe(1);
+}), 180_000);

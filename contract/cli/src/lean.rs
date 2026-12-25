@@ -562,6 +562,9 @@ impl Emitter<'_> {
                 None => String::new(),
             };
             // `when cond` (LLP 1161.002 D1); a family refuses one.
+            if let Some(e) = &r.prefetch {
+                return Err(refuse("Lean does not model resource prefetch", e.span()));
+            }
             let gate = match &r.gate {
                 Some(g) => format!(", gate := .some ({})", self.expr(g)?),
                 None => String::new(),

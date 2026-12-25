@@ -560,6 +560,8 @@ pub struct ResourceDecl {
     pub keep: bool,
     /// `when cond` (LLP 1161.002): asked only while `cond` holds.
     pub gate: Option<Expr>,
+    /// While idle, ask for a missing answer if this condition holds.
+    pub prefetch: Option<Expr>,
     /// Where.
     pub span: Span,
 }

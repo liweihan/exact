@@ -82,6 +82,16 @@ pub(crate) fn answer(r: &ResourceDecl, read: &Ty) -> Ty {
 /// A resource's `when` (LLP 1161.002 D1): a `bool` over what its arguments
 /// may read.
 pub(crate) fn gate(r: &ResourceDecl, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    if let Some(e) = &r.prefetch {
+        let t = infer(e, scope, shapes)?;
+        if t != Ty::Bool {
+            return Err(TypeError {
+                id: "type-prefetch-not-bool",
+                message: format!("`{}`'s `prefetch` is a `bool`, given `{t}`", r.name),
+                span: e.span(),
+            });
+        }
+    }
     let Some(gate) = &r.gate else { return Ok(()) };
     match infer(gate, scope, shapes)? {
         Ty::Bool => Ok(()),

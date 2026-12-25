@@ -55,7 +55,12 @@ impl<D: DataSource> Runner<D> {
         now: &[Value],
     ) -> bool {
         let Some(s) = state else { return false };
-        if s.placeholder || s.slept {
+        !s.slept && self.matches_answer(i, s, now)
+    }
+
+    /// An idle answer still satisfies prefetch, even though it is not current.
+    pub(super) fn matches_answer(&self, i: usize, s: &ResourceState, now: &[Value]) -> bool {
+        if s.placeholder {
             return false;
         }
         let context = self.resource_row(i).context as usize;

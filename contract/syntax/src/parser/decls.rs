@@ -154,6 +154,12 @@ impl Parser {
         } else {
             None
         };
+        let prefetch = if gate.is_some() && self.at_ident("prefetch") {
+            self.next();
+            Some(self.expr()?)
+        } else {
+            None
+        };
         self.expect_word("as")?;
         self.expect_word("shape")?;
         let shape = self.type_expr()?;
@@ -206,6 +212,7 @@ impl Parser {
             transient,
             keep,
             gate,
+            prefetch,
             span,
         })
     }
