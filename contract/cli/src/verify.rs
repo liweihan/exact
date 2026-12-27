@@ -1,6 +1,7 @@
 //! `contract verify`: the app against the Lean semantics
 //! (semantics/README.md, "Using it day to day").
-//! The work is `difftest verify`'s; this runs it through Cargo from the
+//! The work is `difftest verify`'s; this runs the tester `EXACT_DIFFTEST`
+//! names (built already, scripts/tools.mjs), else through Cargo from the
 //! exact2 checkout in use (LLP 1174 D1), so the compiler never
 //! depends on the tester and nothing but this command needs Lean.
 
@@ -62,18 +63,23 @@ pub fn run(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-        .args(["run", "-q", "-p", "contract-difftest", "--manifest-path"])
-        .arg(root.join("Cargo.toml"))
-        .args(["--", "verify"])
-        .arg(&file)
-        .args(&rest)
-        .status();
-    match status {
+    let mut tester = match std::env::var_os("EXACT_DIFFTEST") {
+        Some(built) => Command::new(built),
+        None => {
+            let mut cargo =
+                Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+            cargo
+                .args(["run", "-q", "-p", "contract-difftest", "--manifest-path"])
+                .arg(root.join("Cargo.toml"))
+                .arg("--");
+            cargo
+        }
+    };
+    match tester.arg("verify").arg(&file).args(&rest).status() {
         Ok(s) if s.success() => ExitCode::SUCCESS,
         Ok(s) => ExitCode::from(s.code().map_or(1, |c| c.clamp(1, 255) as u8)),
         Err(e) => {
-            eprintln!("contract verify: cargo: {e}");
+            eprintln!("contract verify: {}: {e}", tester.get_program().display());
             ExitCode::from(2)
         }
     }

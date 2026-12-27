@@ -1,8 +1,9 @@
 /**
- * The tools from Rust that exact2's scripts run (LLP 1174): the Contract compiler (`contract`), the web compiler
- * (`exact-web-js`), the filesystem helper the web build's file inventory runs (`exact-filesystem`) and the web's four
- * leaf modules. An app with no Rust of its own needs nothing else from Rust, so a
- * set of them built for one machine triple lets that app be checked and web-built without Rust.
+ * The tools from Rust that exact2's scripts run (LLP 1174): the Contract compiler (`contract`), the tester
+ * `contract verify` runs (`difftest`), the web compiler (`exact-web-js`), the filesystem helper the web build's file
+ * inventory runs (`exact-filesystem`) and the web's four leaf modules. An app with no Rust of its own needs nothing
+ * else from Rust, so a set of them built for one machine triple lets that app be checked, tested, verified and
+ * web-built without Rust.
  *
  * Each executable reads exact2's files (the standard modules, the bake's TypeScript analysis) from the checkout
  * `EXACT_ROOT` names, so one kept for the machine, built in another checkout or taken from a set reads this checkout's
@@ -142,21 +143,30 @@ export class RustMissing extends Error {
 }
 
 const CONTRACT = resolve(ROOT, 'target/debug', `contract${EXE}`);
+const DIFFTEST = resolve(ROOT, 'target/debug', `difftest${EXE}`);
 /** The Contract compiler built already, to `launch`: this checkout's debug build, else a tool set's; null when neither is. */
 export const builtContract = () => { const path = existsSync(CONTRACT) ? CONTRACT : fromSets('contract')?.path; return path ? launch(path) : null; };
 
 /**
  * `exact contract`'s compiler in D5's order: this checkout's debug build while it is fresh, a tool set's, else `cargo`
  * (Cargo's `launch`-shaped command). Null where only Cargo could build it and Rust is missing, after saying so (on
- * stderr, or as `--json`'s one diagnostic, at `file`).
+ * stderr, or as `--json`'s one diagnostic, at `file`). `contract verify` runs a second tool, the tester, which it
+ * would build through Cargo: for `verb` `verify`, `EXACT_DIFFTEST` names one built already, by the same order and
+ * however the compiler runs, and never one the caller inherited.
  */
-export async function contractTool(cargo, { env = process.env, json = false, file = '' } = {}) {
+export async function contractTool(cargo, { env = process.env, json = false, file = '', verb = '' } = {}) {
   const { freshCompiler } = await import('../host/web-js/module.mjs');
+  let tester; // undefined, so unset in the tool's environment, where Cargo builds it
+  if (verb === 'verify') {
+    tester = freshCompiler(DIFFTEST) ? DIFFTEST : fromSets('difftest', env)?.path;
+    if (!tester && rustMissing(env)) { new RustMissing('difftest', env).say(json, file); return null; }
+  }
+  const named = (tool) => verb === 'verify' ? { ...tool, env: { ...tool.env, EXACT_DIFFTEST: tester } } : tool;
   const built = freshCompiler(CONTRACT) ? CONTRACT : fromSets('contract', env)?.path;
-  if (built) return launch(built, [], undefined, env);
+  if (built) return named(launch(built, [], undefined, env));
   if (rustMissing(env)) { new RustMissing('contract', env).say(json, file); return null; }
   if (!existsSync(CONTRACT)) console.error('exact contract: building the Contract compiler once (about a minute on a cold checkout; `exact new` starts it in the background)…');
-  return cargo;
+  return named(cargo);
 }
 
 /** Cargo's metadata as `webSourceRoots` reads it, for `WEB_CRATES`' closure: its local packages with their targets,
@@ -245,15 +255,15 @@ async function keep() {
   const env = cargoEnvironment();
   delete env.RUSTUP_TOOLCHAIN;
   const products = {}, files = new Map();
-  // The two executables at host-dev, each built alone, as the dev loop builds its design reader.
-  for (const crate of ['contract', 'exact-web-js']) {
-    console.log(`tools: building ${crate} (host-dev)`);
-    const built = spawnSync('cargo', ['build', '-q', '--profile', 'host-dev', '-p', crate, '--bin', crate], { cwd: ROOT, env, stdio: 'inherit' });
-    if (built.status !== 0) throw new Error(`${crate} did not build`);
-    const product = resolve(target, 'host-dev', `${crate}${EXE}`);
-    files.set(crate, product);
-    products[crate] = { file: crate, crate, profile: 'host-dev', toolchain: pin(),
-      inputs: inputsOf({ depInfo: resolve(target, 'host-dev', `${crate}.d`), buildDirs: [resolve(target, 'host-dev/build')], skip: [target], recipe: ['rust-toolchain.toml', '.cargo/config.toml'] }) };
+  // The three executables at host-dev, each built alone, as the dev loop builds its design reader.
+  for (const [name, crate] of [['contract', 'contract'], ['difftest', 'contract-difftest'], ['exact-web-js', 'exact-web-js']]) {
+    console.log(`tools: building ${name} (host-dev)`);
+    const built = spawnSync('cargo', ['build', '-q', '--profile', 'host-dev', '-p', crate, '--bin', name], { cwd: ROOT, env, stdio: 'inherit' });
+    if (built.status !== 0) throw new Error(`${name} did not build`);
+    const product = resolve(target, 'host-dev', `${name}${EXE}`);
+    files.set(name, product);
+    products[name] = { file: name, crate, profile: 'host-dev', toolchain: pin(),
+      inputs: inputsOf({ depInfo: resolve(target, 'host-dev', `${name}.d`), buildDirs: [resolve(target, 'host-dev/build')], skip: [target], recipe: ['rust-toolchain.toml', '.cargo/config.toml'] }) };
   }
   // The filesystem helper, which the web build's file inventory runs, built as scripts/filesystem.mjs builds it.
   console.log('tools: building exact-filesystem');
@@ -308,7 +318,7 @@ async function keep() {
 
 const USAGE = `usage: bun scripts/tools.mjs keep
 
-keep  build this checkout's tool set (the Contract compiler, the web compiler, the
+keep  build this checkout's tool set (the Contract compiler, its tester, the web compiler, the
       filesystem helper and the web's four leaf modules) from its committed sources, and keep it in
       ~/.cache/exact/tools/${hostTriple()}/, where a checkout with the same input bytes
       takes it in place of building with Rust (LLP 1174).`;

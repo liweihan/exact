@@ -53,6 +53,12 @@ const USAGE: &str = "usage:
   difftest expansion [<dir|file>…] [--seed <u64>] [--count <n>] [--batch <n>]";
 
 fn main() -> ExitCode {
+    // Which checkout's semantics to read: a kept binary reads the one it runs
+    // for (`EXACT_ROOT`), as the compiler does.
+    if let Err(e) = contract::root::find_for_executable() {
+        eprintln!("difftest: {e}");
+        return ExitCode::from(2);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("corpus") => run_corpus(&args[1..]),

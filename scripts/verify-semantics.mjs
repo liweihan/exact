@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { contractTool, toolEnv } from './tools.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -11,21 +12,31 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // than after it. Its report and receipt (D7) go whole to .exact/verify/properties.txt. The console keeps failure
 // details and folds the result counts and file path into the final verdict.
 export function contractVerify(app, json) {
-  let output = '', errors = '';
-  // Its own process group, so that stopping it stops the tester `cargo run` starts under it too.
-  const child = spawn('cargo', ['run', '-q', '-p', 'contract', '--', 'verify', resolve(app.dir, 'app.contract')], { cwd: ROOT, detached: true, stdio: ['ignore', 'pipe', json ? 'inherit' : 'pipe'] });
-  const pass = signal => { try { process.kill(-child.pid, signal); } catch { /* It has exited. */ } }, signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  let output = '', errors = '', child = null, stopped = false;
+  // Stopped before it starts, it never does.
+  const pass = signal => { stopped = true; try { if (child) process.kill(-child.pid, signal); } catch { /* It has exited. */ } }, signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   // A listener takes the place of a signal's default, ending the process: after stopping the child, verify ends with
   // the signal's code (as `whenEnded` does), unless another listener (`whenEnded` itself) is there to end it.
   const codes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
   const ended = signal => { pass(signal); if (process.listenerCount(signal) === 1) process.exit(codes[signal]); };
   for (const signal of signals) process.on(signal, ended);
-  child.stdout.on('data', data => { output += data; });
-  child.stderr?.on('data', data => { errors += data; });
-  const done = new Promise(resolveResult => {
-    const finish = exit => { for (const signal of signals) process.off(signal, ended); resolveResult({ exit, output, errors }); };
-    child.on('error', e => { errors += e.message; finish(1); });
-    child.on('exit', exit => finish(exit ?? 1));
+  // The compiler and its tester as `exact contract` finds them (LLP 1174 D5): built already, else through Cargo.
+  const run = async () => {
+    const tool = await contractTool({ cmd: 'cargo', pre: ['run', '-q', '-p', 'contract', '--'], env: toolEnv() }, { verb: 'verify' });
+    if (!tool || stopped) return 1;
+    // Its own process group, so that stopping it stops the tester it starts under it too.
+    child = spawn(tool.cmd, [...tool.pre, 'verify', resolve(app.dir, 'app.contract')], { cwd: ROOT, env: tool.env, detached: true, stdio: ['ignore', 'pipe', json ? 'inherit' : 'pipe'] });
+    child.stdout.on('data', data => { output += data; });
+    child.stderr?.on('data', data => { errors += data; });
+    return new Promise(resolveExit => {
+      child.on('error', e => { errors += e.message; resolveExit(1); });
+      // `close`, not `exit`: the report's last lines may still be in the pipes when the process is gone.
+      child.on('close', exit => resolveExit(exit ?? 1));
+    });
+  };
+  const done = run().catch(e => { errors += e.message; return 1; }).then(exit => {
+    for (const signal of signals) process.off(signal, ended);
+    return { exit, output, errors };
   });
   return { done, stop: () => pass('SIGTERM') };
 }
