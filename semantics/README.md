@@ -461,9 +461,10 @@ means a test's `expect` fails against the seeded oracle's data instead of
 the app's own, which is information and not a failure. `--types` also
 runs the Lean checker on the program. `--prove <Module>` regenerates
 `Apps/<Module>.lean` and builds `Apps/Proofs/<Module>.lean` (the next
-section). `contract verify` runs `cargo run -p contract-difftest --
-verify` in the checkout it was built from. Warm on a small app it takes
-a few seconds.
+section). `contract verify` runs `difftest verify`: the tester `exact
+contract` finds built already (this checkout's fresh debug build, or a
+tool set's, LLP 1174 D5), else `cargo run -p contract-difftest` in the
+checkout in use. Warm on a small app it takes a few seconds.
 
 An unsupported first difference remains `OUTSIDE` when an oracle reply
 is missing later in the script: the unsupported input can leave the two

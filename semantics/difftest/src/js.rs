@@ -235,7 +235,7 @@ fn drive(compiler: &Path, dir: &Path, ready: &[&Ready]) -> Result<Vec<String>, S
     );
     let file = dir.join("batch.json");
     std::fs::write(&file, batch).map_err(|e| format!("{}: {e}", file.display()))?;
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("js/drive.mjs");
+    let script = repo().join("semantics/difftest/js/drive.mjs");
     let out = Command::new(bun())
         .arg(&script)
         .arg(&file)

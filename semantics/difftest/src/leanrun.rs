@@ -20,12 +20,10 @@ pub struct LeanCase {
     pub events: Vec<String>,
 }
 
-/// The semantics' Lake project: `semantics/` beside this crate.
+/// The semantics' Lake project: `semantics/` of the checkout in use
+/// (LLP 1174 D1), not of the one that compiled a kept `difftest`.
 pub fn project() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("semantics/")
-        .to_path_buf()
+    contract::root::sdk_root().join("semantics")
 }
 
 /// `lake`, from `PATH` or elan's default place.

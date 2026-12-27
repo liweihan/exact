@@ -40,7 +40,7 @@
 //
 //   bun scripts/verify.mjs [web|ios|windows|android] --app <name> [--sim <udid|name>] [--shots <dir>] [--rescroll] [--strict] [--json]
 import { LAUNCH_MEDIA } from './agent-prefer.mjs';
-import { toolEnv } from './tools.mjs';
+import { contractTool, toolEnv } from './tools.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -130,14 +130,15 @@ async function desktopShot(app, shots) {
 
 /** The compiler's warnings for the app's sources, every one (`contract build --json`: its text form says the
  * SF Symbols only the web draws blank in one line, and this report counts each), each in the line `contract build`
- * prints it as; whatever this run built (a fresh build said them when it was made): this checkout's compiler as
- * built, or through Cargo when its sources are newer. */
-async function compilerWarningsOf(app) {
-  const [{ fresh }, { cargoEnvironment }] = await Promise.all([import('../host/web-js/module.mjs'), import('./app.mjs')]);
-  const env = cargoEnvironment(process.env), binary = resolve(ROOT, 'target/debug', process.platform === 'win32' ? 'contract.exe' : 'contract');
+ * prints it as; whatever this run built (a fresh build said them when it was made): the compiler as `exact contract`
+ * finds it (LLP 1174 D5), built already or through Cargo. */
+export async function compilerWarningsOf(app) {
+  const { cargoEnvironment } = await import('./app.mjs');
+  const env = cargoEnvironment(process.env);
   delete env.RUSTUP_TOOLCHAIN; delete env.CARGO_TARGET_DIR; // as `exact contract` runs it: exact2's toolchain and target
-  const [command, ...pre] = fresh(binary, resolve(ROOT, 'target/debug/contract.d')) ? [binary] : ['cargo', 'run', '-q', '--manifest-path', resolve(ROOT, 'Cargo.toml'), '-p', 'contract', '--'];
-  const child = spawn(command, [...pre, 'build', '--json', resolve(app.dir, 'app.contract')], { cwd: ROOT, env: toolEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+  const tool = await contractTool({ cmd: 'cargo', pre: ['run', '-q', '--manifest-path', resolve(ROOT, 'Cargo.toml'), '-p', 'contract', '--'], env: toolEnv(env) }, { env });
+  if (!tool) throw new Error('contract build: no Contract compiler to run (said above)');
+  const child = spawn(tool.cmd, [...tool.pre, 'build', '--json', resolve(app.dir, 'app.contract')], { cwd: ROOT, env: tool.env, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => { said += d; });
   await new Promise((done) => { child.on('close', done); child.on('error', done); });
@@ -1067,6 +1068,7 @@ async function deviceMain(argv, emitJSON, declined, ended) {
     .catch((e) => [{ size: null, label: size ? size.join('x') : host, error: e.message }]);
   let tested, firsts, relaunched = null, scrolled = null, desktop = null, results = [], replayStore = null, running = null, toured = [], serverSaid = server?.why ? { said: `${server.why}; the tests use whatever answers there` } : null;
   const compiling = compilerWarningsOf(app);
+  compiling.catch(() => {}); // said where it is awaited, below
   if (owned) {
     try { running = await startServer(app.dir, server, 'verify'); }
     catch (e) { return refuse(e.message); }
