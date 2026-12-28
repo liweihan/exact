@@ -92,6 +92,54 @@ need('chrome', chromium().unavailable)('scaled avatars keep identical pixels aft
   }
 }, 30000);
 
+need('chrome', chromium().unavailable)('a screenshot leaves the page as it was: no resize, nothing under a media query enters again', async () => {
+  // A capture that lays the page out in another viewport for a moment (`captureBeyondViewport`) says `resize` to the
+  // page, and what a media query hid in that moment runs its `@starting-style` transition again: a sheet read, or
+  // pictured, sliding back in (Hana #8960, #8935).
+  const server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+    if (new URL(request.url).pathname !== '/') return new Response(null, {status:404});
+    return new Response(`<!doctype html><meta name="viewport" content="width=device-width"><div id="exact-root" data-boot-ms="0"></div>
+      <style>.sheet { position:fixed; inset:auto 0 0; height:40px; transition:translate 400ms linear }
+      @starting-style { .sheet { translate:0 100vh } }
+      @media (width < 500px) { #wide { display:none } } @media (height < 700px) { #tall { display:none } }</style>
+      <div class="sheet" id="wide"></div><div class="sheet" id="tall"></div>
+      <style>:root { transition:opacity 1s linear }</style>
+      <script>
+        globalThis.heard = [];
+        addEventListener('resize', () => heard.push('resize ' + innerWidth + 'x' + innerHeight));
+        for (const el of document.querySelectorAll('.sheet')) el.addEventListener('transitionrun', () => heard.push('entered ' + el.id));
+        globalThis.exact = {ready:Promise.resolve(), agentSettled:async () => ({})};
+      </script>`, {headers:{'content-type':'text/html'}});
+  }});
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-still-capture-'));
+  let session;
+  try {
+    session = await open({host:'web', url:server.url.href, size:[800,900]});
+    const {evaluate} = session.carrier;
+    // Its first entrance over, what the page hears from here is the screenshots' doing.
+    await evaluate(() => new Promise((ok) => setTimeout(ok, 600)));
+    // A transition the page holds part way (the agent's clock does) is left as it is, and none starts: the root of this
+    // page transitions its opacity.
+    await evaluate(() => {
+      const box = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'held' }));
+      box.animate([{ translate: '0 0' }, { translate: '100px 0' }], { duration: 1000, fill: 'both' }).pause();
+      document.getAnimations()[0].currentTime = 400;
+      heard.length = 0;
+      addEventListener('transitionrun', () => heard.push('a transition'), true);
+    });
+    for (let take = 0; take < 3; take++) await session.screenshot(resolve(dir, `${take}.png`));
+    await webFrame(evaluate);
+    expect(await evaluate(() => [heard, document.getAnimations().map((a) => [a.playState, a.currentTime]), [...document.adoptedStyleSheets].length]))
+      .toEqual([[], [['paused', 400]], 0]);
+    const picture = decodePng(readFileSync(resolve(dir, '2.png')));
+    const dpr = await evaluate(() => devicePixelRatio);
+    expect([picture.width, picture.height]).toEqual([800, 900].map(size => Math.round(size * dpr)));
+  } finally {
+    try { await session?.close(); }
+    finally { server.stop(true); rmSync(dir, {recursive:true, force:true}); }
+  }
+}, 30000);
+
 const posix = process.platform === 'win32' ? 'SingletonLock is a POSIX symlink' : null;
 for (const source of ['SingletonLock', 'browser-owner']) {
   notApplicable(source === 'SingletonLock' ? posix : null)(

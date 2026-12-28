@@ -119,6 +119,25 @@ export const webFrame = (evaluate, ms = 250) =>
   const timer = setTimeout(() => finish(false), ${ms});
   const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => finish(true)); });
 })`);
+/** Paints the whole page again, its size and DOM as they were: the root on a layer of its own for a frame, by a style
+ * sheet of its own, then off it for another. `will-change` moves nothing and cannot transition, so no animation the
+ * page or the agent's clock holds is started, ended or moved by it. */
+const repaint = async (evaluate, frame) => {
+  await evaluate(`(() => {
+    const sheet = globalThis.exactRepaint = new CSSStyleSheet();
+    sheet.replaceSync(':root { will-change: opacity !important }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  })()`);
+  try {
+    await frame();
+  } finally {
+    await evaluate(`(() => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== globalThis.exactRepaint);
+      delete globalThis.exactRepaint;
+    })()`);
+  }
+  await frame();
+};
 async function openWebUnlocked({
   browser = 'chrome',
   plan,
@@ -968,10 +987,14 @@ async function openWebUnlocked({
         // Frame and image callbacks can start GPU work after the first read.
         const settled = await readPicture();
         if (settled.error) throw new Error(settled.error);
-        // A viewport-only capture can retain a rounded background painted before its image became opaque.
+        // A viewport capture can keep a rounded background painted before its image became opaque, so the page is
+        // repainted first. Not by `captureBeyondViewport`, which lays it out in a tiny viewport while it captures: the
+        // page hears a `resize`, what a media query hid for that moment starts its `@starting-style` transition again,
+        // and the picture, or the read after it, catches a sheet sliding back in.
+        await repaint(evaluate, frame);
         const { cssVisualViewport: v } = await call('Page.getLayoutMetrics');
         const { data } = await call('Page.captureScreenshot', {
-          format: 'png', captureBeyondViewport: true,
+          format: 'png',
           clip: { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight, scale: v.scale },
         });
         writeFileSync(path, Buffer.from(data, 'base64'));
