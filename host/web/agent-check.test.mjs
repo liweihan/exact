@@ -261,6 +261,40 @@ const TOAST = `component ToastFixture
       text "Past the screen's bottom" position="absolute" left=16 bottom=-24 height=48 pointer-events="none" testId="low"
 `;
 
+// A menu open over a page (Hana #8962): the platform lays it over the page by design, so nothing of it and nothing
+// beneath it are one finding. Its own rows are read against each other as any rows are: `two` is drawn over `one`.
+const MENU = `component MenuFixture
+  state n = 0
+  action bump
+    n = n + 1
+  view
+    column testId="root" gap=8 padding=16
+      button testId="open" popovertarget="menu"
+        text "Channels"
+      column testId="under" gap=0
+        button testId="under-0" press=bump height=44 flex-shrink=0
+          text "Under the menu 0"
+        button testId="under-1" press=bump height=44 flex-shrink=0
+          text "Under the menu 1"
+        button testId="under-2" press=bump height=44 flex-shrink=0
+          text "Under the menu 2"
+        button testId="under-3" press=bump height=44 flex-shrink=0
+          text "Under the menu 3"
+        button testId="under-4" press=bump height=44 flex-shrink=0
+          text "Under the menu 4"
+        button testId="under-5" press=bump height=44 flex-shrink=0
+          text "Under the menu 5"
+        button testId="under-6" press=bump height=44 flex-shrink=0
+          text "Under the menu 6"
+        button testId="under-7" press=bump height=44 flex-shrink=0
+          text "Under the menu 7"
+      column testId="menu" id="menu" popover="auto" role="menu" width=300 padding=8
+        button testId="one" role="menuitem" press=bump height=44
+          text "Sample inbox"
+        button testId="two" role="menuitem" press=bump height=44 margin-top=-20
+          text "Another inbox"
+`;
+
 const fixtures = [];
 afterAll(() => { for (const dir of fixtures) rmSync(dir, { recursive: true, force: true }); });
 
@@ -519,6 +553,14 @@ test('two texts drawn over each other run together, unless one stands on the opa
   expect(judge({ ...vp, items: [{ ...row, control: 'press' }, { ...tab, pinned: true }] }, null)).toEqual([]);
 });
 
+test('a menu\'s row that lies over a page\'s words is no label of theirs: the page\'s own overlap stands', () => {
+  const vp = { viewport: { w: 200, h: 100 }, scheme: 'light', target: 24 };
+  const button = { id: 1, control: 'button', sized: 'author', x: 0, y: 30, w: 60, h: 30 }, words = { id: 2, text: 'Row 5', x: 40, y: 40, w: 50, h: 12 };
+  const row = { id: 3, control: 'menuitem', sized: 'author', popup: 9, x: 30, y: 30, w: 100, h: 40 };
+  const overlaps = judge({ ...vp, items: [button, words, row] }, null).filter((f) => f.kind === 'overlap').map((f) => `${f.id} ${f.detail.with}`);
+  expect(overlaps).toEqual(['1 2']);
+});
+
 test('a run of a paragraph that wraps is judged by its lines, and one drawn over its neighbour still overlaps it', () => {
   const vp = { viewport: { w: 300, h: 200 }, scheme: 'light', target: 24 };
   // "1 In the beginning … earth." ends mid-line; the next run starts there: their boxes meet, their lines do not.
@@ -672,6 +714,23 @@ test('pressable runs of a paragraph are targets in a sentence, judged by their l
     const boxes = judge({ ...obs, items: obs.items.map(({ lines, ...it }) => it) }, null).filter((f) => f.kind === 'overlap').map((f) => f.id);
     expect(boxes).toContain(ids.get('verse-1'));
     expect(item('verse-1').cover).toBeUndefined();
+  } finally { await session.close(); }
+}, 900000);
+
+test('an open menu is read by itself: nothing across its edge overlaps or covers, its own rows still do', async () => {
+  const session = await open({ host: 'web', url: await built('menu', MENU), size: [390, 844] });
+  try {
+    await session.tap('open');
+    await session.clock('settle');
+    const { check: [run] } = await checkOp(session, ['light']);
+    const found = run.findings.filter((f) => f.kind === 'overlap' || f.kind === 'covered').map((f) => `${f.kind} ${f.node}`);
+    expect(found).toContain('overlap one');
+    expect(found.filter((f) => /under|open/.test(f))).toEqual([]);
+    expect(run.findings.map((f) => f.line).filter((line) => /overlaps.*(under|open)-?|under .*(one|two|menu)/.test(line))).toEqual([]);
+    // Shut, the page is read as ever.
+    await session.carrier.evaluate(`document.getElementById('menu').hidePopover()`);
+    const { check: [shut] } = await checkOp(session, ['light']);
+    expect(shut.findings.filter((f) => f.kind === 'overlap' || f.kind === 'covered')).toEqual([]);
   } finally { await session.close(); }
 }, 900000);
 

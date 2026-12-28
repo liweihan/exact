@@ -199,6 +199,14 @@ export function observe(views, inactive = () => false) {
     }
     return false;
   };
+  // The open menu or popover a box is in, when it is one that lies over the page by design: a person shuts it by
+  // choosing from it or acting elsewhere (`popover` `auto` or `hint`, or `role="menu"`), so it and what it lies over
+  // are no layout's fault (Hana #8962). A `manual` one stays until the app takes it away, and is read as the page is.
+  const popupOf = (el) => {
+    for (let p = el?.closest(':popover-open'); p; p = p.parentElement?.closest(':popover-open'))
+      if (p.popover === 'auto' || p.popover === 'hint' || p.getAttribute('role') === 'menu') return viewOf(p);
+    return null;
+  };
   const items = [];
   const out = new Set();
   // Outermost first, so a view past the viewport's side is named and not each of its children.
@@ -208,6 +216,8 @@ export function observe(views, inactive = () => false) {
     const b = box(el);
     if (!shown(el, b)) continue;
     const cs = getComputedStyle(el), item = { id: ids.get(el), x: r2(b.x), y: r2(b.y), w: r2(b.width), h: r2(b.height) };
+    const popup = popupOf(el);
+    if (popup != null) item.popup = popup;
     // A run of a paragraph that wraps is a box per line (CSS Inline 3 §2): its box bounds them all, and takes in the ends of
     // lines it shares with the runs before and after it. The driver judges such a run by its lines.
     const lines = cs.display === 'inline' ? [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0) : [];
@@ -355,7 +365,9 @@ export function observe(views, inactive = () => false) {
           let c = hit; while (c.parentElement && !c.parentElement.contains(el)) c = c.parentElement;
           const cb = c.getBoundingClientRect();
           item.beneath = { by: viewOf(c), x: r2(cb.left), y: r2(cb.top), w: r2(cb.width), h: r2(cb.height) };
-          if (!reach(el, hit, false, my) && !slides(el, at.left + at.width / 2)) item.cover = { by: viewOf(hit), name: hit.localName, kind: modal && !modal.contains(hit) ? 'sheet' : 'node' };
+          // Under an open menu is where the page is while the menu is up.
+          const over = popupOf(hit), menu = over != null && over !== popup;
+          if (!menu && !reach(el, hit, false, my) && !slides(el, at.left + at.width / 2)) item.cover = { by: viewOf(hit), name: hit.localName, kind: modal && !modal.contains(hit) ? 'sheet' : 'node' };
         }
       }
     }
