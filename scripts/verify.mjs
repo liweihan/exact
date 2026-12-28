@@ -419,6 +419,15 @@ export async function fixedType(dir, host, accept = ACCEPT) {
 }
 const contentSize = (udid, size) => spawnSync('xcrun', ['simctl', 'ui', udid, 'content_size', ...(size ? [size] : [])], { encoding: 'utf8' });
 
+/** What `read` says of the screen. Where `found` names anything in it, the screen is read again once the clock has
+ * settled again, and that second reading is the answer: a finding of a screen still moving, a page turning or a row
+ * entering, is gone by then, and what stays is measured where it stopped (Hana #8935). */
+export async function settledRead(s, read, found = (reading) => reading) {
+  const first = await read();
+  if (!found(first).length) return first;
+  await s.clock('settle');
+  return read();
+}
 /** The screen `s` shows, again at the largest text size: its findings of LARGE_KINDS as check words them with their remedy,
  * the app's `verify.accept` taken out, `{ screen, size, rootFontSize, lines, ms }`; or `{ screen, error }`. The simulator's
  * own size is put back after, and when the process ends first. Null on iOS with no simulator to set. */
@@ -449,15 +458,21 @@ export async function largestText(s, screen) {
     // A screen at a time, as check reads one: the page is scrolled to the first node with a testId that no reading has
     // held yet, at most PAGES times (a list's rows off the screen have no cells to read). Never to projected content:
     // scrolling sideways to a header item the bar would size moves the whole page past the viewport.
+    // Menu substitutes remain in tree for taps, but their rows are not page content to scroll to.
+    const omit = id => { looked.add(id); for (const child of nodes.get(id)?.children ?? []) omit(child); };
+    const read = async () => {
+      const seen = await s.op({ op: 'check' });
+      const compared = { ...seen, items: (seen.items ?? []).filter(it => !projected.has(it.id) && !projected.has(it.of)) };
+      return { seen, findings: judge(compared, null, { host: web ? 'web' : 'ios' }).filter((f) => LARGE_KINDS.has(f.kind) && !accepts(ACCEPT, f, nodes)) };
+    };
     for (let page = 0; page < PAGES; page++) {
-      obs = await s.op({ op: 'check' });
+      const { seen, findings } = await settledRead(s, read, (reading) => reading.findings);
+      obs = seen;
+      // Only what the reading that counts held is looked at: a row a turning page showed is still to be read.
       for (const it of obs.items ?? []) looked.add(it.id).add(it.of);
-      // Menu substitutes remain in tree for taps, but their rows are not page content to scroll to.
-      const omit = id => { looked.add(id); for (const child of nodes.get(id)?.children ?? []) omit(child); };
       for (const a of obs.advice ?? []) if (a.kind === 'menu') omit(a.id);
       const before = found.size;
-      const compared = { ...obs, items: (obs.items ?? []).filter(it => !projected.has(it.id) && !projected.has(it.of)) };
-      for (const f of judge(compared, null, { host: web ? 'web' : 'ios' })) if (LARGE_KINDS.has(f.kind) && !accepts(ACCEPT, f, nodes) && !found.has(`${f.kind} ${f.id}`)) found.set(`${f.kind} ${f.id}`, f);
+      for (const f of findings) if (!found.has(`${f.kind} ${f.id}`)) found.set(`${f.kind} ${f.id}`, f);
       // Each page as its findings were read, before it scrolls on, so each finding is seen, not reproduced by hand.
       if (found.size > before && largeShots) { const shot = resolve(largeShots.dir, `${largeShots.host}-largest-${++largeShots.n}.png`); if (await s.screenshot(shot).then(() => true, () => false)) shots.push(shot); }
       let moved = false;
@@ -467,6 +482,8 @@ export async function largestText(s, screen) {
         if ((await s.carrier.reveal(n.id).catch(() => null))?.scrolled) { moved = true; break; }
       }
       if (!moved) break;
+      // What the scroll brought into view has entered before it is read.
+      await s.clock('settle');
     }
     const parents = new Map((tree.nodes ?? []).flatMap((n) => (n.children ?? []).map((c) => [c, n.id])));
     const inRow = (id) => { for (let at = parents.get(id); at != null; at = parents.get(at)) if (nodes.get(at)?.type === 'List') return true; return false; };

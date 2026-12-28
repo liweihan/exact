@@ -941,6 +941,31 @@ test('the largest text pass leaves native menu substitutes out of page scrolling
   assert.deepEqual(revealed, [11], 'only unmeasured page content is revealed');
 });
 
+test('the largest text pass reads a screen that has stopped: what settling undoes is dropped, what it shows is read, a scroll is waited out', async () => {
+  const { largestText } = await import('./verify.mjs');
+  // A page turning until the clock settles once more (the root 2 px off, Hana #8935): `late` overflows only where the
+  // turn has ended, `gone` is on screen only while it turns and is to be revealed and read after, and `row` enters as
+  // its scroll reveals it. `wide` runs past the screen however long it is waited for.
+  const nodes = ['root', 'wide', 'late', 'gone', 'row'].map((testId, i) => ({ id: i + 1, type: 'View', props: { testId } }));
+  let settles = 0, entering = false;
+  const asked = [], box = (id, x, outX) => ({ id, x, y: 0, w: 390, h: 100, ...(outX ? { outX } : {}) });
+  const s = { host: 'web', resize: async () => {}, prefer: async () => {},
+    clock: async () => { asked.push('settle'); settles++; entering = false; },
+    op: async (req) => {
+      if (req.op === 'tree') return { nodes };
+      asked.push('check');
+      const turning = settles < 2;
+      const items = [box(2, 0, 40), ...(turning ? [box(1, -2, 2), box(4, 0)] : [box(1, 0), box(3, -30, 30)]), ...(entering ? [box(5, -30, 30)] : [])];
+      return { viewport: { w: 390, h: 844 }, items };
+    },
+    carrier: { reveal: async (id) => { asked.push(`reveal ${id}`); entering = id === 5; return { scrolled: true }; } } };
+  const result = await largestText(s, 'line 57');
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.lines.map((line) => line.trim().split(/\s+/).slice(0, 2).join(' ')).sort(), ['overflow late', 'overflow wide'], result.lines.join('\n'));
+  assert.ok(asked.includes('reveal 4'), `the row only a turning page showed is still revealed: ${asked.join(', ')}`);
+  assert.equal(asked[asked.indexOf('reveal 5') + 1], 'settle', asked.join(', '));
+});
+
 test('check judges and saves the capture taken with menu substitutes hidden', async () => {
   const { checkOp } = await import('./agent-check.mjs');
   const { encodePng, decodePng } = await import('./png.mjs');
