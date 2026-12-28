@@ -140,6 +140,36 @@ need('chrome', chromium().unavailable)('a screenshot leaves the page as it was: 
   }
 }, 30000);
 
+need('chrome', process.platform === 'win32' ? 'the fake browser is a shebang script' : null)('a new browser is waited for past a command\'s deadline: a cold machine reads it off the disk first', () => {
+  // On a busy new VM the headless shell printed nothing for over 15 s of its first launch, and then ran (Hana #8732).
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-cold-launch-')), chrome = resolve(dir, 'chrome'), log = resolve(dir, 'methods');
+  writeFileSync(chrome, `#!${process.execPath}
+import { appendFileSync, createReadStream, writeSync } from 'node:fs';
+let buffer = '';
+createReadStream('', { fd: 3 }).on('data', chunk => {
+  buffer += chunk;
+  let end;
+  while ((end = buffer.indexOf('\\0')) >= 0) {
+    const msg = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
+    appendFileSync(process.env.BROWSER_LOG, msg.method + '\\n');
+    const reply = () => writeSync(4, JSON.stringify({ id: msg.id, ...(msg.method === 'Target.attachToTarget'
+      ? { error: { message: 'the fixture ends the launch here' } } : { result: { targetInfos: [{ type: 'page', targetId: 'page' }] } }) }) + '\\0');
+    if (msg.method === 'Browser.close') { reply(); process.exit(0); }
+    setTimeout(reply, msg.method === 'Target.getTargets' ? 16000 : 0);
+  }
+});
+`);
+  chmodSync(chrome, 0o755);
+  try {
+    const run = spawnSync(process.execPath, ['-e', `import { open } from ${JSON.stringify(resolve(import.meta.dir, 'agent.mjs'))};
+      await open({ host: 'web', url: 'http://127.0.0.1:9/' }).catch((error) => console.log('refused: ' + error.message));
+      process.exit(0);`], { env: { ...process.env, CHROME: chrome, BROWSER_LOG: log }, encoding: 'utf8', timeout: 40000 });
+    expect(run.stdout).toContain('the fixture ends the launch here');
+    expect(run.stdout).not.toContain('did not answer');
+    expect(readFileSync(log, 'utf8').split('\n').slice(0, 2)).toEqual(['Target.getTargets', 'Target.attachToTarget']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60000);
+
 const posix = process.platform === 'win32' ? 'SingletonLock is a POSIX symlink' : null;
 for (const source of ['SingletonLock', 'browser-owner']) {
   notApplicable(source === 'SingletonLock' ? posix : null)(

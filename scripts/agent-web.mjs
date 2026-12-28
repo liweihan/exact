@@ -119,6 +119,10 @@ export const webFrame = (evaluate, ms = 250) =>
   const timer = setTimeout(() => finish(false), ${ms});
   const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => finish(true)); });
 })`);
+/** How long a browser just started may take to answer its first command. Its first launch reads it off the disk, and on
+ * a busy machine new from its image that passed CDP's own 15 s with nothing printed yet (Hana #8732); one that dies
+ * answers at once, by its closed pipe. */
+const LAUNCH_ANSWER_MS = 60000;
 /** Paints the whole page again, its size and DOM as they were: the root on a layer of its own for a frame, by a style
  * sheet of its own, then off it for another. `will-change` moves nothing and cannot transition, so no animation the
  * page or the agent's clock holds is started, ended or moved by it. */
@@ -378,7 +382,7 @@ async function openWebUnlocked({
   };
   try {
     // A Chrome that dies at launch says why only on its stderr; the pipe just closes.
-    const { targetInfos } = await cdp.send('Target.getTargets').catch(async error => {
+    const { targetInfos } = await cdp.send('Target.getTargets', {}, undefined, LAUNCH_ANSWER_MS).catch(async error => {
       await waitAtMost(stdioClosed, 1000);
       if (partial) launchTail.add(partial); // and an unterminated last line
       throw copyCdpFailureContext(
